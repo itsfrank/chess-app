@@ -602,3 +602,169 @@ main.repertoire {
   justify-content: flex-end;
   gap: 8px;
 }
+
+/* Repertoire Rules screen */
+main.rules-screen {
+  --board: max(
+    280px,
+    min(
+      100dvh - 264px,
+      100vw - var(--moves) - var(--pad-left) - var(--gutter) - var(--pad-right) -
+        var(--companion-min)
+    )
+  );
+}
+.rules-screen .board-toolbar {
+  margin-top: 8px;
+}
+.rules-legend-bar {
+  margin-top: 4px;
+  min-height: 30px;
+  padding-top: 6px;
+}
+.rules-legend-bar .legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.rules-board-callout {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0 var(--gutter);
+  padding: 9px 12px;
+}
+.rules-callout-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.rules-play-btn {
+  margin-left: auto;
+}
+.rules-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rules-side-switch {
+  display: flex;
+  flex-shrink: 0;
+}
+.rules-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.rules-search input {
+  flex: 1;
+  min-width: 0;
+}
+.rules-section {
+  margin-bottom: 20px;
+}
+.rules-section-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.rules-step {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+}
+.rules-cards {
+  display: grid;
+  gap: 8px;
+}
+.rule-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+}
+.rule-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  width: 100%;
+  text-align: left;
+}
+.rule-details {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding-left: 16px;
+}
+.rule-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+.rules-pending {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  padding: 12px 0;
+}
+.rules-quiz {
+  display: grid;
+  gap: 12px;
+}
+.quiz-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.quiz-feedback {
+  display: grid;
+  gap: 8px;
+}
+.quiz-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.sync-list {
+  display: grid;
+  gap: 2px;
+}
+.sync-toolbar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+}
+.sync-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 8px;
+}
+.sync-check {
+  padding-top: 2px;
+  cursor: pointer;
+}
+.sync-main {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.sync-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}

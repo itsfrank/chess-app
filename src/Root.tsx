@@ -6,22 +6,25 @@ import { App } from './App';
 import { DrillsScreen } from './components/Drills';
 import { GamesScreen } from './components/Games';
 import { RepertoireScreen } from './components/Repertoire';
+import { RepertoireRulesScreen } from './components/RepertoireRules';
 import { SettingsDialog } from './components/Settings';
 import { SettingsContext, useSettingsLoader } from './settings';
 import type { SparRequest } from './spar';
 
-type Mode = 'board' | 'games' | 'drills' | 'repertoire';
+type Mode = 'board' | 'games' | 'drills' | 'repertoire' | 'rules';
 const MODES: [Mode, string][] = [
   ['board', 'Board'],
   ['games', 'My games'],
   ['drills', 'Drills'],
   ['repertoire', 'Repertoire'],
+  ['rules', 'Rules'],
 ];
 const MODE_KEY = 'chess-app.mode';
 
 /**
  * Switches between the board with its companion, the user's chess.com games,
- * spaced-repetition mistake drills, and the repertoire screen, and holds the settings they share.
+ * spaced-repetition mistake drills, the repertoire screen, and interactive
+ * repertoire rules, and holds the settings they share.
  */
 export function Root() {
   const [mode, setMode] = useState<Mode>(() => {
@@ -124,6 +127,9 @@ export function Root() {
       </Activity>
       <Activity mode={mode === 'repertoire' ? 'visible' : 'hidden'}>
         <RepertoireScreen modeSwitch={modeSwitch} />
+      </Activity>
+      <Activity mode={mode === 'rules' ? 'visible' : 'hidden'}>
+        <RepertoireRulesScreen modeSwitch={modeSwitch} onSpar={handleSpar} />
       </Activity>
       {settingsOpen && <SettingsDialog onClose={closeSettings} />}
     </SettingsContext>
