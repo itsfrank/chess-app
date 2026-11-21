@@ -55,14 +55,16 @@ describe('REPERTOIRE_RULESETS', () => {
     }
   });
 
-  it('has consolidated white ruleset and clean pending black scaffold', () => {
+  it('has consolidated white and black (1. e4) rulesets with locked-in sync checklists', () => {
     expect(REPERTOIRE_RULESETS.white.status).toBe('consolidated');
     expect(REPERTOIRE_RULESETS.white.sections).toHaveLength(4);
     expect(REPERTOIRE_RULESETS.white.syncChecklist.length).toBeGreaterThanOrEqual(7);
+    const slavSync = REPERTOIRE_RULESETS.white.syncChecklist.find(i => i.id === 'sync-slav-bg4');
+    expect(slavSync?.optional).toBeUndefined();
 
-    expect(REPERTOIRE_RULESETS.black.status).toBe('pending');
-    expect(REPERTOIRE_RULESETS.black.sections).toEqual([]);
-    expect(REPERTOIRE_RULESETS.black.syncChecklist).toEqual([]);
+    expect(REPERTOIRE_RULESETS.black.status).toBe('consolidated');
+    expect(REPERTOIRE_RULESETS.black.sections).toHaveLength(3);
+    expect(REPERTOIRE_RULESETS.black.syncChecklist.length).toBeGreaterThanOrEqual(10);
   });
 });
 
@@ -145,14 +147,101 @@ describe('matchRulesForPosition', () => {
     expect(kidC5.some(m => m.rule.id === 'trig-early-c5')).toBe(false);
   });
 
-  it('returns empty for black while pending and for illegal move sequences', () => {
-    expect(matchRulesForPosition(REPERTOIRE_RULESETS.black, ['e4'])).toEqual([]);
+  it('matches Black Move 2 buckets and structural triggers across non-hardcoded move orders', () => {
+    const black = REPERTOIRE_RULESETS.black;
+
+    // Move 2 buckets after 1. e4 c5
+    expect(matchRulesForPosition(black, ['e4', 'c5', 'd4'])[0]?.recommendedMove).toBe('cxd4');
+    expect(matchRulesForPosition(black, ['e4', 'c5', 'Bc4'])[0]?.recommendedMove).toBe('e6');
+    expect(matchRulesForPosition(black, ['e4', 'c5', 'c3'])[0]?.recommendedMove).toBe('Nf6');
+    expect(matchRulesForPosition(black, ['e4', 'c5', 'Qh5'])[0]?.recommendedMove).toBe('e6');
+    expect(matchRulesForPosition(black, ['e4', 'c5', 'f4'])[0]?.recommendedMove).toBe('Nc6');
+    expect(matchRulesForPosition(black, ['e4', 'c5', 'e5'])[0]?.recommendedMove).toBe('Nc6');
+
+    // Alapin 2. c3 Nf6 3. d4? -> free pawn Nxe4! (not cxd4)
+    const freePawn = matchRulesForPosition(black, ['e4', 'c5', 'c3', 'Nf6', 'd4']);
+    expect(freePawn[0]?.recommendedMove).toBe('Nxe4');
+    expect(freePawn[0]?.avoidMove).toBe('cxd4');
+
+    // Delayed Alapin 2. Nf3 Nc6 3. c3 Nf6 4. d4 -> cxd4! (not Nxe4??)
+    const delayedD4 = matchRulesForPosition(black, ['e4', 'c5', 'Nf3', 'Nc6', 'c3', 'Nf6', 'd4']);
+    expect(delayedD4[0]?.recommendedMove).toBe('cxd4');
+    expect(delayedD4[0]?.avoidMove).toBe('Nxe4');
+
+    // Bc4 -> ...e6 normally, but ...Bg7 first if ...g6 is already played (novel move order)
+    const bc4Novel = matchRulesForPosition(black, ['e4', 'c5', 'Nc3', 'Nc6', 'Bc4']);
+    expect(bc4Novel.some(m => m.rule.id === 'b-trig-bc4' && m.recommendedMove === 'e6')).toBe(true);
+    const bc4AfterG6 = matchRulesForPosition(black, ['e4', 'c5', 'Nc3', 'Nc6', 'Nf3', 'g6', 'Bc4']);
+    expect(bc4AfterG6.some(m => m.rule.id === 'b-trig-bc4' && m.recommendedMove === 'Bg7')).toBe(
+      true,
+    );
+
+    // e5 kick escapes: Nd5 in Alapin, Ng4 against unsupported e5
+    const e5Nd5 = matchRulesForPosition(black, ['e4', 'c5', 'c3', 'Nf6', 'e5']);
+    expect(e5Nd5.some(m => m.rule.id === 'b-trig-e5-kick' && m.recommendedMove === 'Nd5')).toBe(
+      true,
+    );
+    const e5Ng4 = matchRulesForPosition(black, [
+      'e4',
+      'c5',
+      'Nf3',
+      'Nc6',
+      'Bc4',
+      'e6',
+      'Nc3',
+      'Nf6',
+      'e5',
+    ]);
+    expect(e5Ng4.some(m => m.rule.id === 'b-trig-e5-kick' && m.recommendedMove === 'Ng4')).toBe(
+      true,
+    );
+
+    // After ...e6 with Bf8 already out on g7 or d6 -> Nge7 / Ne7
+    const ne7Novel = matchRulesForPosition(black, [
+      'e4',
+      'c5',
+      'Nf3',
+      'Nc6',
+      'Bc4',
+      'e6',
+      'O-O',
+      'd5',
+      'exd5',
+      'exd5',
+      'Bb5',
+      'Bd6',
+      'Nc3',
+    ]);
+    expect(ne7Novel.some(m => m.rule.id === 'b-trig-nf6-ne7' && m.recommendedMove === 'Ne7')).toBe(
+      true,
+    );
+    const nge7Novel = matchRulesForPosition(black, [
+      'e4',
+      'c5',
+      'Nf3',
+      'Nc6',
+      'Bc4',
+      'e6',
+      'O-O',
+      'd5',
+      'exd5',
+      'exd5',
+      'Bb3',
+      'Bd6',
+      'Nc3',
+    ]);
+    expect(
+      nge7Novel.some(m => m.rule.id === 'b-trig-nf6-ne7' && m.recommendedMove === 'Nge7'),
+    ).toBe(true);
+
+    // Illegal move sequences still return empty
     expect(matchRulesForPosition(white, ['e5'])).toEqual([]);
+    expect(matchRulesForPosition(black, ['e5'])).toEqual([]);
   });
 });
 
 describe('buildRuleQuiz', () => {
-  it('builds a legal quiz deck from the white ruleset', () => {
+  it('builds legal quiz decks from both white and black rulesets', () => {
     const deck = buildRuleQuiz(REPERTOIRE_RULESETS.white);
     expect(deck.length).toBeGreaterThanOrEqual(12);
     for (const item of deck) {
@@ -163,6 +252,15 @@ describe('buildRuleQuiz', () => {
         expect(() => new Chess(board.fen()).move(san)).not.toThrow();
       }
     }
-    expect(buildRuleQuiz(REPERTOIRE_RULESETS.black)).toEqual([]);
+    const blackDeck = buildRuleQuiz(REPERTOIRE_RULESETS.black);
+    expect(blackDeck.length).toBeGreaterThanOrEqual(15);
+    for (const item of blackDeck) {
+      const board = new Chess();
+      for (let i = 0; i < item.example.decisionPly; i++) board.move(item.example.moves[i]);
+      expect(item.acceptedMoves.length).toBeGreaterThan(0);
+      for (const san of item.acceptedMoves) {
+        expect(() => new Chess(board.fen()).move(san)).not.toThrow();
+      }
+    }
   });
 });

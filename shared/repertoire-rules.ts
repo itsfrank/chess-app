@@ -891,19 +891,912 @@ const WHITE_RULESET: SideRuleset = {
       decisionPly: 8,
       fromMove: 'Qb3',
       toMove: 'Ne5',
-      note: 'Makes the …Bg4 (with Nf3 out) → kick with Ne5 first rule 2-for-2.',
-      optional: true,
+      note: 'Locked in: makes the …Bg4 (with Nf3 out) → kick with Ne5 first rule 2-for-2.',
     },
   ],
 };
 
 const BLACK_RULESET: SideRuleset = {
   side: 'black',
-  name: 'Black Repertoire Rules',
-  subtitle: 'Ready to populate once Black consolidation is finished.',
-  status: 'pending',
-  sections: [],
-  syncChecklist: [],
+  name: '1. e4 c5 Accelerated Dragon-ish',
+  subtitle:
+    'Covers 1. e4 (target: every reply ≥ 1/150 games). Non-e4 (1. d4 / 1. c4) repertoire pending.',
+  status: 'consolidated',
+  sections: [
+    {
+      id: 'b-move-2',
+      step: '1',
+      title: 'Move 2 (after 1. e4 c5)',
+      subtitle: 'Five clean buckets covering every White move 2 reply to the Sicilian.',
+      rules: [
+        {
+          id: 'b-m2-d4',
+          trigger: '2. d4 (Smith-Morra / early d4)',
+          action: '2…cxd4',
+          summary: 'Always trade the c-pawn for White’s d4 pawn immediately.',
+          details: [
+            'Against 3. c3 (Smith-Morra): accept with 3…dxc3 4. Nxc3 Nc6 5. Nf3 g6 6. Bc4 Bg7.',
+            'Against 3. Qxd4: kick the queen with 3…Nc6 (and 4…Nf6 or 4…g6 vs 4. Qe3).',
+          ],
+          tags: ['d4', 'cxd4', 'smith-morra', 'morra', 'qxd4'],
+          examples: [
+            {
+              id: 'b-m2-d4-morra',
+              label: '2. d4 → 2…cxd4 (Smith-Morra)',
+              moves: [
+                'e4',
+                'c5',
+                'd4',
+                'cxd4',
+                'c3',
+                'dxc3',
+                'Nxc3',
+                'Nc6',
+                'Nf3',
+                'g6',
+                'Bc4',
+                'Bg7',
+              ],
+              decisionPly: 3,
+              note: 'Always take 2…cxd4 against 2. d4; in the Smith-Morra accept 3…dxc3 and finish …g6 → …Bg7.',
+              quiz: true,
+              quizPrompt: 'White opens 1. e4 c5 2. d4. What is your Move 2 rule?',
+            },
+            {
+              id: 'b-m2-d4-qxd4',
+              label: '3. Qxd4 Nc6 4. Qe3 → 4…Nf6',
+              moves: ['e4', 'c5', 'd4', 'cxd4', 'Qxd4', 'Nc6', 'Qe3', 'Nf6', 'Nc3', 'g6'],
+              decisionPly: 7,
+              note: 'Develop smoothly with 4…Nf6 (or 4…g6) against 4. Qe3.',
+            },
+          ],
+        },
+        {
+          id: 'b-m2-bc4',
+          trigger: '2. Bc4 (Bowdler Attack)',
+          action: '2…e6 → prep …d5!',
+          summary:
+            'Blunt the c4 bishop immediately with 2…e6 and prepare the …d5 break with tempo.',
+          details: [
+            'Against 3. Nc3: play 3…Nc6 (not 3…Nf6 — transposes cleanly, saves 7 decisions; 3…d5?? blunders a pawn since White has 3 attackers on d5).',
+            'Against 3. Qf3: 3…Nc6 transposes directly into your 2. Qf3 Nc6 3. Bc4 e6 line.',
+            'Against 3. d4: take 3…cxd4 (or 3…d5). Against 3. d3: strike immediately with 3…d5!.',
+          ],
+          tags: ['bowdler', 'bc4', 'e6', 'd5', 'nc6'],
+          examples: [
+            {
+              id: 'b-m2-bc4-e6',
+              label: '2. Bc4 → 2…e6',
+              moves: ['e4', 'c5', 'Bc4', 'e6', 'd3', 'd5', 'exd5', 'exd5', 'Bb3', 'Nf6'],
+              decisionPly: 3,
+              avoid: 'Nc6',
+              note: 'Keep your Bc4 → …e6 rule: blunt the bishop right away and prepare …d5 with tempo.',
+              quiz: true,
+              quizPrompt: 'Bowdler Attack (1. e4 c5 2. Bc4). What is your Move 2 rule?',
+            },
+            {
+              id: 'b-m2-bc4-nc3',
+              label: '2. Bc4 e6 3. Nc3 → 3…Nc6',
+              moves: ['e4', 'c5', 'Bc4', 'e6', 'Nc3', 'Nc6', 'Nf3', 'Nf6'],
+              decisionPly: 5,
+              avoid: 'Nf6',
+              note: 'Play 3…Nc6 (not 3…Nf6) to transpose straight into your 2. Nc3 Nc6 3. Bc4 e6 lines; 3…d5?? hangs a pawn.',
+              quiz: true,
+              quizPrompt: 'Bowdler after 2. Bc4 e6 3. Nc3 (White has 3 attackers on d5). Move 3?',
+            },
+            {
+              id: 'b-m2-bc4-d4',
+              label: '2. Bc4 e6 3. d4 → 3…cxd4',
+              moves: ['e4', 'c5', 'Bc4', 'e6', 'd4', 'cxd4', 'Qxd4', 'Nc6'],
+              decisionPly: 5,
+              note: 'Standard d4 → …cxd4 capture (3…d5 is also playable).',
+            },
+            {
+              id: 'b-m2-bc4-qf3',
+              label: '2. Bc4 e6 3. Qf3 → 3…Nc6',
+              moves: ['e4', 'c5', 'Bc4', 'e6', 'Qf3', 'Nc6', 'c3', 'Ne5'],
+              decisionPly: 5,
+              note: '3…Nc6 transposes directly into your 2. Qf3 Nc6 3. Bc4 e6 line.',
+            },
+          ],
+        },
+        {
+          id: 'b-m2-c3',
+          trigger: '2. c3 (Alapin)',
+          action: '2…Nf6 → 3. e5 Nd5 · 3. d4 Nxe4!',
+          summary: 'Attack e4 immediately with 2…Nf6, unifying both Alapins around …Nf6 → …Nd5.',
+          details: [
+            'Against 3. e5: hop to 3…Nd5! (c3 blocks Nc3, so your knight sits safely and …d6/…Nc6 undermine e5).',
+            'Against 3. d4?: grab the undefended pawn with 3…Nxe4! (−0.80 — Nb8 is still home so d4–d5 forks nothing).',
+            'Against 3. Nf3: 3…Nc6 transposes straight into 2. Nf3 Nc6 3. c3 Nf6.',
+          ],
+          tags: ['alapin', 'c3', 'nf6', 'nd5', 'nxe4', 'e5'],
+          examples: [
+            {
+              id: 'b-m2-c3-nf6',
+              label: '2. c3 → 2…Nf6 (3. e5 Nd5)',
+              moves: [
+                'e4',
+                'c5',
+                'c3',
+                'Nf6',
+                'e5',
+                'Nd5',
+                'd4',
+                'cxd4',
+                'cxd4',
+                'd6',
+                'Nf3',
+                'Nc6',
+              ],
+              decisionPly: 3,
+              avoid: 'Nc6',
+              note: 'Upgraded from 2…Nc6 to 2…Nf6 (+0.13 #1 move, saves 7 decisions) — unifies both Alapins.',
+              quiz: true,
+              quizPrompt: 'Alapin Sicilian (1. e4 c5 2. c3). What is your upgraded Move 2?',
+            },
+            {
+              id: 'b-m2-c3-d4-nxe4',
+              label: '2. c3 Nf6 3. d4? → 3…Nxe4!',
+              moves: ['e4', 'c5', 'c3', 'Nf6', 'd4', 'Nxe4', 'Nf3', 'e6'],
+              decisionPly: 5,
+              avoid: 'cxd4',
+              note: 'The one tactical exception to d4 → …cxd4: e4 is hanging for free (−0.80) because Nb8 hasn’t moved to c6.',
+              quiz: true,
+              quizPrompt: 'Alapin after 2. c3 Nf6 3. d4?. Take cxd4 or punish with Nxe4?',
+            },
+            {
+              id: 'b-m2-c3-nf3',
+              label: '2. c3 Nf6 3. Nf3 → 3…Nc6',
+              moves: ['e4', 'c5', 'c3', 'Nf6', 'Nf3', 'Nc6', 'e5', 'Nd5'],
+              decisionPly: 5,
+              note: 'Transposes directly into your delayed Alapin (2. Nf3 Nc6 3. c3 Nf6).',
+            },
+          ],
+        },
+        {
+          id: 'b-m2-qh5',
+          trigger: '2. Qh5 (Wayward Queen)',
+          action: '2…e6',
+          summary: 'Defend c5 with Bf8, seal f7, and threaten …Nf6 kicking the queen.',
+          details: ['If White gets greedy with 3. Qxc5??, 3…Bxc5 wins the queen on the spot.'],
+          tags: ['qh5', 'wayward', 'queen', 'e6'],
+          examples: [
+            {
+              id: 'b-m2-qh5-e6',
+              label: '2. Qh5 → 2…e6',
+              moves: ['e4', 'c5', 'Qh5', 'e6', 'Nf3', 'Nf6', 'Qh4', 'Nc6'],
+              decisionPly: 3,
+              note: '2…e6 defends c5 via Bf8, blocks f7, and preps …Nf6 kicking the queen.',
+              quiz: true,
+              quizPrompt: 'Wayward Queen against the Sicilian (1. e4 c5 2. Qh5). Best move?',
+            },
+          ],
+        },
+        {
+          id: 'b-m2-other',
+          trigger: 'Everything else (Nf3, Nc3, f4, d3, c4, Qf3, e5)',
+          action: '2…Nc6',
+          summary:
+            'Default to 2…Nc6 against every other move 2 and steer into Accelerated Dragon structures.',
+          details: ['Covers the 1/130 gap 1. e4 c5 2. e5 as well (2…Nc6 −0.56).'],
+          tags: ['nf3', 'nc3', 'f4', 'd3', 'c4', 'qf3', 'e5', 'nc6'],
+          examples: [
+            {
+              id: 'b-m2-other-nf3',
+              label: '2. Nf3 → 2…Nc6',
+              moves: ['e4', 'c5', 'Nf3', 'Nc6', 'd4', 'cxd4', 'Nxd4', 'g6', 'Nc3', 'Bg7'],
+              decisionPly: 3,
+              note: 'Default 2…Nc6 heading straight into the Accelerated Dragon.',
+            },
+            {
+              id: 'b-m2-other-e5',
+              label: '2. e5 → 2…Nc6',
+              moves: ['e4', 'c5', 'e5', 'Nc6', 'Nf3', 'g6'],
+              decisionPly: 3,
+              note: 'Attack the overextended e5 pawn right away with 2…Nc6 (−0.56).',
+              quiz: true,
+              quizPrompt: 'White pushes 1. e4 c5 2. e5. What is your default Move 2?',
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'b-core',
+      step: '2',
+      title: 'Core Accelerated Dragon Setup',
+      subtitle: 'Default piece shell after 2. Nf3 Nc6 / 2. Nc3 Nc6 and main Anti-Sicilians.',
+      rules: [
+        {
+          id: 'b-core-cxd4',
+          trigger: 'White plays d4 (with your pawn on c5)',
+          action: 'Always …cxd4 (unless e4 hangs for free)',
+          summary: 'Trade your flank c5 pawn for White’s central d4 pawn in every line.',
+          details: [
+            'Universal across Open Sicilian, Bowdler, Alapin, and Closed lines.',
+            'Watch the difference: after 2. c3 Nf6 3. d4? take 3…Nxe4!, but after 2. Nf3 Nc6 3. c3 Nf6 4. d4 you MUST play 4…cxd4! (4…Nxe4?? 5. d5! forks c6 & e4).',
+          ],
+          tags: ['d4', 'cxd4', 'open sicilian', 'fork'],
+          examples: [
+            {
+              id: 'b-core-open',
+              label: 'Open Sicilian 3. d4 → 3…cxd4',
+              moves: [
+                'e4',
+                'c5',
+                'Nf3',
+                'Nc6',
+                'd4',
+                'cxd4',
+                'Nxd4',
+                'g6',
+                'Nc3',
+                'Bg7',
+                'Be3',
+                'Nf6',
+                'Bc4',
+                'O-O',
+              ],
+              decisionPly: 5,
+              note: 'Take 3…cxd4 immediately, then build …g6 → …Bg7 → …Nf6 → …O-O.',
+              quiz: true,
+              quizPrompt: 'Open Sicilian (1. e4 c5 2. Nf3 Nc6 3. d4). Your move?',
+            },
+            {
+              id: 'b-core-delayed-alapin-d4',
+              label: 'Delayed Alapin 4. d4 → 4…cxd4! (no fork)',
+              moves: ['e4', 'c5', 'Nf3', 'Nc6', 'c3', 'Nf6', 'd4', 'cxd4', 'e5', 'Nd5'],
+              decisionPly: 7,
+              avoid: 'Nxe4',
+              note: 'Here Nc6 is on the board, so 4…Nxe4?? runs into 5. d5! forking c6 and e4 — play 4…cxd4!.',
+              quiz: true,
+              quizPrompt: 'Delayed Alapin after 2. Nf3 Nc6 3. c3 Nf6 4. d4. cxd4 or Nxe4?',
+            },
+          ],
+        },
+        {
+          id: 'b-core-dragon',
+          trigger: 'Default Accelerated Dragon shell',
+          action: '…g6 → …Bg7 → …Nf6 → …O-O → …d5!',
+          summary:
+            'Fianchetto the dark-squared bishop on g7, castle, and look for the freeing …d5 break.',
+          details: [
+            'In the Closed Sicilian with Bb5 (3. Nc3 g6 4. Bb5 Bg7 5. O-O): leap in with 5…Nd4!.',
+          ],
+          tags: ['dragon', 'g6', 'bg7', 'nf6', 'nd4', 'closed'],
+          examples: [
+            {
+              id: 'b-core-dragon-shell',
+              label: '4. Nxd4 → 4…g6 → …Bg7',
+              moves: [
+                'e4',
+                'c5',
+                'Nf3',
+                'Nc6',
+                'd4',
+                'cxd4',
+                'Nxd4',
+                'g6',
+                'Nc3',
+                'Bg7',
+                'Be3',
+                'Nf6',
+                'f3',
+                'O-O',
+              ],
+              decisionPly: 7,
+              note: 'Play 4…g6 immediately without …d6 — saving a full tempo for a one-move …d5 break later.',
+              quiz: true,
+              quizPrompt: 'Open Sicilian after 4. Nxd4. How do you enter the Accelerated Dragon?',
+            },
+            {
+              id: 'b-core-closed-nd4',
+              label: 'Closed 4. Bb5 Bg7 5. O-O → 5…Nd4!',
+              moves: ['e4', 'c5', 'Nf3', 'Nc6', 'Nc3', 'g6', 'Bb5', 'Bg7', 'O-O', 'Nd4'],
+              decisionPly: 9,
+              avoid: 'Nf6',
+              note: '5…Nd4! hits b5 and f3 immediately, seizing active piece play.',
+              quiz: true,
+              quizPrompt: 'Closed Sicilian after 3. Nc3 g6 4. Bb5 Bg7 5. O-O. Your move 5?',
+            },
+          ],
+        },
+        {
+          id: 'b-core-rossolimo',
+          trigger: 'Rossolimo (3. Bb5)',
+          action: '3…g6 → 4. Bxc6 bxc6',
+          summary:
+            'Stay in Accelerated Dragon territory with 3…g6 and recapture toward the center with …bxc6.',
+          details: ['Recapturing …bxc6 reinforces d5 and opens the b-file for …Rb8.'],
+          tags: ['rossolimo', 'bb5', 'g6', 'bxc6', 'rb8'],
+          examples: [
+            {
+              id: 'b-core-rossolimo-g6',
+              label: '3. Bb5 → 3…g6',
+              moves: [
+                'e4',
+                'c5',
+                'Nf3',
+                'Nc6',
+                'Bb5',
+                'g6',
+                'Bxc6',
+                'bxc6',
+                'O-O',
+                'Bg7',
+                'c3',
+                'Nf6',
+                'd3',
+                'O-O',
+                'Bg5',
+                'h6',
+                'Bh4',
+                'Rb8',
+              ],
+              decisionPly: 5,
+              note: 'Meet the Rossolimo with 3…g6, then recapture …bxc6 to strengthen d5 and open the b-file.',
+              quiz: true,
+              quizPrompt: 'Rossolimo Sicilian (1. e4 c5 2. Nf3 Nc6 3. Bb5). What is your reply?',
+            },
+            {
+              id: 'b-core-rossolimo-bxc6',
+              label: '4. Bxc6 → 4…bxc6',
+              moves: ['e4', 'c5', 'Nf3', 'Nc6', 'Bb5', 'g6', 'Bxc6', 'bxc6', 'O-O', 'Bg7'],
+              decisionPly: 7,
+              note: 'Always recapture toward the center with …bxc6 (same after Nxc6 in the Open Sicilian).',
+            },
+          ],
+        },
+        {
+          id: 'b-core-delayed-alapin',
+          trigger: 'Delayed Alapin (2. Nf3 Nc6 3. c3)',
+          action: '3…Nf6 → 4. e5 Nd5',
+          summary: 'Counter-attack e4 right away with 3…Nf6, welcoming 4. e5 Nd5.',
+          details: ['Transposes directly with your upgraded 2. c3 Nf6 repertoire.'],
+          tags: ['alapin', 'c3', 'nf6', 'nd5'],
+          examples: [
+            {
+              id: 'b-core-delayed-alapin-nf6',
+              label: '3. c3 → 3…Nf6',
+              moves: [
+                'e4',
+                'c5',
+                'Nf3',
+                'Nc6',
+                'c3',
+                'Nf6',
+                'e5',
+                'Nd5',
+                'd4',
+                'cxd4',
+                'cxd4',
+                'd6',
+                'Bc4',
+                'e6',
+              ],
+              decisionPly: 5,
+              note: '3…Nf6 attacks e4 and meets 4. e5 with the safe 4…Nd5 outpost.',
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'b-triggers',
+      step: '3',
+      title: 'Universal Triggers & Middlegame Rules',
+      subtitle: 'The five structural habits that govern almost every Sicilian middlegame.',
+      rules: [
+        {
+          id: 'b-trig-bc4',
+          trigger: 'White plays Bc4',
+          action: '…e6 (unless …g6 is already played → …Bg7 first)',
+          summary: 'Blunt Bc4 immediately with …e6 (8-for-8 in book) and prepare …d5 with tempo.',
+          details: [
+            'Only exception: if you have already played …g6, finish …Bg7 first — playing …e6 with g7 empty leaves serious dark-square holes (~100cp worse).',
+            'In the Alapin after 7. Bc4, upgrade 7…dxe5 → 7…e6 (saves 3 decisions, 0 open lines).',
+          ],
+          tags: ['bc4', 'e6', 'bg7', 'g6', 'alapin'],
+          examples: [
+            {
+              id: 'b-trig-bc4-alapin',
+              label: 'Alapin 7. Bc4 → 7…e6',
+              moves: [
+                'e4',
+                'c5',
+                'Nf3',
+                'Nc6',
+                'c3',
+                'Nf6',
+                'e5',
+                'Nd5',
+                'd4',
+                'cxd4',
+                'cxd4',
+                'd6',
+                'Bc4',
+                'e6',
+              ],
+              decisionPly: 13,
+              avoid: 'dxe5',
+              note: 'Reinforce Nd5 and blunt Bc4 with 7…e6 (instead of 7…dxe5) — makes Bc4 → …e6 8-for-8.',
+              quiz: true,
+              quizPrompt: 'Alapin after 6…d6 7. Bc4. What keeps your Bc4 rule 8-for-8?',
+            },
+            {
+              id: 'b-trig-bc4-g6',
+              label: 'After …g6, 4. Bc4 → 4…Bg7 first!',
+              moves: ['e4', 'c5', 'Nf3', 'Nc6', 'Nc3', 'g6', 'Bc4', 'Bg7'],
+              decisionPly: 7,
+              avoid: 'e6',
+              note: 'You already played …g6, so finish 4…Bg7 first before considering …e6.',
+              quiz: true,
+              quizPrompt: 'White plays 4. Bc4, but you already played 3…g6. 4…Bg7 or 4…e6?',
+            },
+          ],
+        },
+        {
+          id: 'b-trig-d5',
+          trigger: 'Playable …d5 break (defenders ≥ attackers)',
+          action: 'Strike with …d5! (and keep …cxd5 to fix isolated c6)',
+          summary:
+            'Whenever Black has at least as many defenders on d5 as White has attackers, look to push …d5!.',
+          details: [
+            'Core freeing theme across Bowdler, Rossolimo, and Accelerated Dragon lines.',
+            'In Open Sicilian lines with …bxc6, keep 12…cxd5 (not 12…exd5) to eliminate the isolated c6 pawn and open the c-file.',
+          ],
+          tags: ['d5', 'break', 'cxd5', 'bowdler', 'center'],
+          examples: [
+            {
+              id: 'b-trig-d5-bowdler',
+              label: 'Bowdler 4. O-O → 4…d5!',
+              moves: [
+                'e4',
+                'c5',
+                'Nf3',
+                'Nc6',
+                'Bc4',
+                'e6',
+                'O-O',
+                'd5',
+                'exd5',
+                'exd5',
+                'Bb5',
+                'Bd6',
+              ],
+              decisionPly: 7,
+              note: '2 defenders (e6, Qd8) vs 2 attackers (e4, Bc4) → strike 4…d5! with tempo on Bc4.',
+              quiz: true,
+              quizPrompt: 'Bowdler after 4. O-O (2 defenders vs 2 attackers on d5). Your break?',
+            },
+            {
+              id: 'b-trig-d5-cxd5',
+              label: 'Open Sicilian 12. exd5 → keep 12…cxd5',
+              moves: [
+                'e4',
+                'c5',
+                'Nf3',
+                'Nc6',
+                'd4',
+                'cxd4',
+                'Nxd4',
+                'g6',
+                'Nc3',
+                'Bg7',
+                'Nxc6',
+                'bxc6',
+                'Bc4',
+                'e6',
+                'O-O',
+                'Ne7',
+                'Bg5',
+                'h6',
+                'Bh4',
+                'g5',
+                'Bg3',
+                'd5',
+                'exd5',
+                'cxd5',
+              ],
+              decisionPly: 23,
+              avoid: 'exd5',
+              note: 'Keep 12…cxd5 (−0.47, +30cp better than 12…exd5): fixes the isolated c6 pawn and opens the c-file.',
+              quiz: true,
+              quizPrompt: 'After 11…d5 12. exd5 with an isolated c6 pawn, how do you recapture?',
+            },
+          ],
+        },
+        {
+          id: 'b-trig-nf6-ne7',
+          trigger: 'g8-knight after …e6 (…Nf6 vs …Ne7)',
+          action: 'Bf8 still home → …Nf6 · Bf8 already out (Bg7/Bd6) → …Ne7',
+          summary:
+            'One-question 9-for-9 rule: never block Bf8 on f8, but once Bf8 is on g7 or d6 put the knight on e7.',
+          details: [
+            'Bf8 still on f8 → …Nf6 develops actively, attacks e4, and adds a defender on d5.',
+            'With …Bg7 (Grand Prix / Dragon + …e6) → …Ne7 keeps the g7 diagonal wide open and dodges e5 kicks.',
+            'With …Bd6 (Bowdler …d5 exd5 exd5 Bb5 Bd6) → …Ne7 backs up the pinned Nc6, blocks Re1+, and dodges Bg5.',
+          ],
+          tags: ['nf6', 'ne7', 'nge7', 'e6', 'bg7', 'bd6', 'knight'],
+          examples: [
+            {
+              id: 'b-trig-nf6-home',
+              label: 'Bf8 home (4. Nc3) → 4…Nf6',
+              moves: ['e4', 'c5', 'Nf3', 'Nc6', 'Bc4', 'e6', 'Nc3', 'Nf6', 'd3', 'd5'],
+              decisionPly: 7,
+              avoid: 'Nge7',
+              note: 'Bf8 is still on f8, so develop 4…Nf6 (+30cp better than 4…Nge7) and prepare …d5.',
+              quiz: true,
+              quizPrompt: 'After …e6 with Bf8 still on f8 (4. Nc3). Where does the g8-knight go?',
+            },
+            {
+              id: 'b-trig-ne7-grandprix',
+              label: 'Bf8 on g7 (Grand Prix) → 6…Nge7',
+              moves: [
+                'e4',
+                'c5',
+                'Nc3',
+                'Nc6',
+                'f4',
+                'g6',
+                'Nf3',
+                'Bg7',
+                'Bc4',
+                'e6',
+                'O-O',
+                'Nge7',
+              ],
+              decisionPly: 11,
+              avoid: 'Nf6',
+              note: 'Bf8 is already on g7 → 6…Nge7 (−0.42 vs 6…Nf6 +1.14!) keeps Bg7 open and dodges 7. e5!.',
+              quiz: true,
+              quizPrompt: 'Grand Prix after …Bg7 and …e6 (Bf8 already out). 6…Nge7 or 6…Nf6?',
+            },
+            {
+              id: 'b-trig-ne7-bd6',
+              label: 'Bf8 on d6 (Bb5 pin) → 7…Ne7',
+              moves: [
+                'e4',
+                'c5',
+                'Nf3',
+                'Nc6',
+                'Bc4',
+                'e6',
+                'O-O',
+                'd5',
+                'exd5',
+                'exd5',
+                'Bb5',
+                'Bd6',
+                'd3',
+                'Ne7',
+              ],
+              decisionPly: 13,
+              avoid: 'Nf6',
+              note: 'Bf8 is already on d6 → 7…Ne7 (−0.51) reinforces Nc6, blocks Re1+, and dodges Bg5.',
+              quiz: true,
+              quizPrompt:
+                'Bowdler after …Bd6 (Bf8 already out, Nc6 pinned by Bb5). 7…Ne7 or 7…Nf6?',
+            },
+          ],
+        },
+        {
+          id: 'b-trig-e5-kick',
+          trigger: 'White pushes e5 against …Nf6',
+          action: '3-escape check: …Nd5 · …Ng4/…Ne4 · …d5!/…dxe5',
+          summary:
+            'The e5 kick is only scary if your knight is forced back to g8 — check these three active escapes first.',
+          details: [
+            '1. …Nd5 when c3 blocks Nc3 (Alapin — White cannot kick the knight off d5).',
+            '2. …Ng4 (or …Ne4) to attack the overextended e5 pawn whenever h3 isn’t played.',
+            '3. …d5! counter-striking Bc4, or …dxe5 trading the pawn off if …d6 is on the board.',
+          ],
+          tags: ['e5', 'kick', 'nd5', 'ng4', 'ne4', 'nf6'],
+          examples: [
+            {
+              id: 'b-trig-e5-nd5',
+              label: 'Alapin 3. e5 → 3…Nd5!',
+              moves: ['e4', 'c5', 'c3', 'Nf6', 'e5', 'Nd5', 'd4', 'cxd4'],
+              decisionPly: 5,
+              note: 'White’s c3 pawn blocks Nc3, turning d5 into a dream central outpost.',
+              quiz: true,
+              quizPrompt: 'Alapin after 2. c3 Nf6 3. e5. Where does the f6 knight go?',
+            },
+            {
+              id: 'b-trig-e5-ng4',
+              label: 'Overextended 5. e5 → 5…Ng4!',
+              moves: [
+                'e4',
+                'c5',
+                'Nf3',
+                'Nc6',
+                'Bc4',
+                'e6',
+                'Nc3',
+                'Nf6',
+                'e5',
+                'Ng4',
+                'Qe2',
+                'Qc7',
+              ],
+              decisionPly: 9,
+              note: 'Jump forward with 5…Ng4! (−0.40) attacking the overextended e5 pawn immediately.',
+              quiz: true,
+              quizPrompt: 'White pushes an unsupported 5. e5 against 4…Nf6. How do you punish it?',
+            },
+          ],
+        },
+        {
+          id: 'b-trig-bg5',
+          trigger: 'White plays Bg5 / Bh4',
+          action: 'Bg5: Dragon → …h6 · …e6+…d5 → …O-O · Bh4: don’t auto-push …g5 castled',
+          summary:
+            'Meet Bg5 with …h6 in Dragon structures (stops Bh6) and …O-O in uncastled …e6+…d5 lines; never blindly expose a castled king with …g5.',
+          details: [
+            'In the Rossolimo (8. Bg5 h6 9. Bh4): keep 9…Rb8 (−0.63) instead of 9…g5 — activates on the b-file and keeps your castled king safe.',
+            'Only push g6 → g5 in a Dragon when you need to break the pin for …d5 or trap Bg3.',
+            'In castled non-Dragon lines (no Bg7), avoid g7 → g5: after 12. Bh4, 12…Nxd4! (−0.02) is 35cp safer than 12…g5.',
+          ],
+          tags: ['bg5', 'bh4', 'h6', 'g5', 'rb8', 'king safety', 'pin'],
+          examples: [
+            {
+              id: 'b-trig-bg5-h6',
+              label: 'Dragon 8. Bg5 → 8…h6',
+              moves: [
+                'e4',
+                'c5',
+                'Nf3',
+                'Nc6',
+                'Bb5',
+                'g6',
+                'Bxc6',
+                'bxc6',
+                'O-O',
+                'Bg7',
+                'c3',
+                'Nf6',
+                'd3',
+                'O-O',
+                'Bg5',
+                'h6',
+                'Bh4',
+                'Rb8',
+              ],
+              decisionPly: 15,
+              note: 'In Dragon structures (…g6 + Bg7), 8…h6 is always #1 — gives luft and stops Bh6.',
+              quiz: true,
+              quizPrompt: 'Rossolimo Dragon after 8. Bg5. How do you ask the bishop the question?',
+            },
+            {
+              id: 'b-trig-bh4-rb8',
+              label: 'Rossolimo 9. Bh4 → keep 9…Rb8',
+              moves: [
+                'e4',
+                'c5',
+                'Nf3',
+                'Nc6',
+                'Bb5',
+                'g6',
+                'Bxc6',
+                'bxc6',
+                'O-O',
+                'Bg7',
+                'c3',
+                'Nf6',
+                'd3',
+                'O-O',
+                'Bg5',
+                'h6',
+                'Bh4',
+                'Rb8',
+              ],
+              decisionPly: 17,
+              avoid: 'g5',
+              note: 'Already castled → keep 9…Rb8 (−0.63) on the open b-file instead of exposing your king with 9…g5.',
+              quiz: true,
+              quizPrompt: 'Rossolimo after 8. Bg5 h6 9. Bh4 (already castled). 9…Rb8 or 9…g5?',
+            },
+            {
+              id: 'b-trig-bg5-oo',
+              label: 'Non-Dragon 8. Bg5 → 8…O-O',
+              moves: [
+                'e4',
+                'c5',
+                'Nf3',
+                'Nc6',
+                'Bc4',
+                'e6',
+                'Nc3',
+                'Nf6',
+                'd3',
+                'd5',
+                'exd5',
+                'exd5',
+                'Bb5',
+                'Bd6',
+                'Bg5',
+                'O-O',
+              ],
+              decisionPly: 15,
+              avoid: 'h6',
+              note: 'Uncastled …e6+…d5 line (no …g6) → castle 8…O-O first; 8…h6 drops ~100cp.',
+              quiz: true,
+              quizPrompt: 'Non-Dragon Bowdler after 8. Bg5 (uncastled). 8…O-O or 8…h6?',
+            },
+            {
+              id: 'b-trig-bh4-nxd4',
+              label: 'Castled Bowdler 12. Bh4 → 12…Nxd4',
+              moves: [
+                'e4',
+                'c5',
+                'Nf3',
+                'Nc6',
+                'Bc4',
+                'e6',
+                'd4',
+                'cxd4',
+                'Nxd4',
+                'd5',
+                'exd5',
+                'exd5',
+                'Bb5',
+                'Bd7',
+                'O-O',
+                'Bd6',
+                'Re1+',
+                'Nge7',
+                'Bg5',
+                'O-O',
+                'Nc3',
+                'h6',
+                'Bh4',
+                'Nxd4',
+              ],
+              decisionPly: 23,
+              avoid: 'g5',
+              note: 'No Bg7 here — pushing 12…g5 exposes your castled king; 12…Nxd4! (−0.02) is 35cp safer.',
+            },
+          ],
+        },
+      ],
+    },
+  ],
+  syncChecklist: [
+    {
+      id: 'b-sync-bowdler-nc6',
+      title: 'Bowdler (2. Bc4 e6 3. Nc3): 3…Nf6 → 3…Nc6',
+      moves: ['e4', 'c5', 'Bc4', 'e6', 'Nc3', 'Nc6', 'Nf3', 'Nf6'],
+      decisionPly: 5,
+      fromMove: 'Nf6',
+      toMove: 'Nc6',
+      note: 'Saves 7 decisions (0 open lines) by transposing into 2. Nc3 Nc6 3. Bc4 e6 while keeping 2…e6.',
+    },
+    {
+      id: 'b-sync-alapin-nf6',
+      title: 'Alapin (2. c3): 2…Nc6 → 2…Nf6',
+      moves: ['e4', 'c5', 'c3', 'Nf6', 'e5', 'Nd5', 'd4', 'cxd4', 'cxd4', 'd6'],
+      decisionPly: 3,
+      fromMove: 'Nc6',
+      toMove: 'Nf6',
+      note: 'Saves 7 decisions (+0.13 #1 move). Add 3. e5 Nd5, 3. d4 Nxe4!, and 3. Nf3 Nc6.',
+    },
+    {
+      id: 'b-sync-alapin-bc4-e6',
+      title: 'Alapin (7. Bc4): 7…dxe5 → 7…e6',
+      moves: [
+        'e4',
+        'c5',
+        'Nf3',
+        'Nc6',
+        'c3',
+        'Nf6',
+        'e5',
+        'Nd5',
+        'd4',
+        'cxd4',
+        'cxd4',
+        'd6',
+        'Bc4',
+        'e6',
+      ],
+      decisionPly: 13,
+      fromMove: 'dxe5',
+      toMove: 'e6',
+      note: 'Saves 3 decisions (0 open lines) and makes Bc4 → …e6 8-for-8.',
+    },
+    {
+      id: 'b-sync-gap-2e5',
+      title: 'Gap (1/130) 1. e4 c5 2. e5 → 2…Nc6',
+      moves: ['e4', 'c5', 'e5', 'Nc6', 'Nf3', 'g6'],
+      decisionPly: 3,
+      toMove: 'Nc6',
+      note: 'Fits the universal Move-2 …Nc6 rule (−0.56).',
+    },
+    {
+      id: 'b-sync-gap-2qh5',
+      title: 'Gap (1/136) 1. e4 c5 2. Qh5 → 2…e6',
+      moves: ['e4', 'c5', 'Qh5', 'e6', 'Nf3', 'Nf6'],
+      decisionPly: 3,
+      toMove: 'e6',
+      note: 'Defends c5 with Bf8, seals f7, and preps …Nf6 (−0.40).',
+    },
+    {
+      id: 'b-sync-gap-bc4-d4',
+      title: 'Gap (1/124) 2. Bc4 e6 3. d4 → 3…cxd4',
+      moves: ['e4', 'c5', 'Bc4', 'e6', 'd4', 'cxd4', 'Qxd4', 'Nc6'],
+      decisionPly: 5,
+      toMove: 'cxd4',
+      note: 'Follows universal d4 → …cxd4 (−0.09); 3…d5 is also playable.',
+    },
+    {
+      id: 'b-sync-gap-bc4-qf3',
+      title: 'Gap (1/139) 2. Bc4 e6 3. Qf3 → 3…Nc6',
+      moves: ['e4', 'c5', 'Bc4', 'e6', 'Qf3', 'Nc6', 'c3', 'Ne5'],
+      decisionPly: 5,
+      toMove: 'Nc6',
+      note: 'Transposes directly into your 2. Qf3 Nc6 3. Bc4 e6 line (−0.74).',
+    },
+    {
+      id: 'b-sync-gap-bc4-nc3-d3',
+      title: 'Gap (1/145) 2. Bc4 e6 3. Nc3 Nc6 4. d3 → 4…Nf6',
+      moves: ['e4', 'c5', 'Bc4', 'e6', 'Nc3', 'Nc6', 'd3', 'Nf6'],
+      decisionPly: 7,
+      toMove: 'Nf6',
+      note: 'Transposes directly into 2. Nf3 Nc6 3. Bc4 e6 4. Nc3 Nf6 5. d3 (−0.12).',
+    },
+    {
+      id: 'b-sync-gap-bowdler-bb3',
+      title: 'Gap (1/127) 2. Nf3 Nc6 3. Bc4 e6 4. d3 d5 5. exd5 exd5 6. Bb3 → 6…Nf6',
+      moves: ['e4', 'c5', 'Nf3', 'Nc6', 'Bc4', 'e6', 'd3', 'd5', 'exd5', 'exd5', 'Bb3', 'Nf6'],
+      decisionPly: 11,
+      toMove: 'Nf6',
+      note: 'Clean development (−0.32) with Bf8 still home.',
+    },
+    {
+      id: 'b-sync-gap-qxd4-qe3',
+      title: 'Gap (1/149) 2. d4 cxd4 3. Qxd4 Nc6 4. Qe3 → 4…Nf6',
+      moves: ['e4', 'c5', 'd4', 'cxd4', 'Qxd4', 'Nc6', 'Qe3', 'Nf6'],
+      decisionPly: 7,
+      toMove: 'Nf6',
+      note: 'Develop smoothly with 4…Nf6 (−0.03; 4…g6 is also playable).',
+    },
+    {
+      id: 'b-sync-bowdler-bh4-nxd4',
+      title: 'Bowdler 12. Bh4: 12…g5 → 12…Nxd4',
+      moves: [
+        'e4',
+        'c5',
+        'Nf3',
+        'Nc6',
+        'Bc4',
+        'e6',
+        'd4',
+        'cxd4',
+        'Nxd4',
+        'd5',
+        'exd5',
+        'exd5',
+        'Bb5',
+        'Bd7',
+        'O-O',
+        'Bd6',
+        'Re1+',
+        'Nge7',
+        'Bg5',
+        'O-O',
+        'Nc3',
+        'h6',
+        'Bh4',
+        'Nxd4',
+      ],
+      decisionPly: 23,
+      fromMove: 'g5',
+      toMove: 'Nxd4',
+      note: 'Optional king-safety upgrade (+35cp): avoids pushing g7→g5 in front of a castled king without Bg7.',
+      optional: true,
+    },
+  ],
 };
 
 export const REPERTOIRE_RULESETS: Record<PlayerColor, SideRuleset> = {
@@ -1132,6 +2025,183 @@ export function matchRulesForPosition(ruleset: SideRuleset, moves: readonly stri
             reason: 'Fianchetto done + no …d5 (KID / QID / Modern) → Nc3 immediately, then e4.',
           });
         }
+      }
+    }
+  }
+
+  // 3. Structural detectors for Black’s 1. e4 c5 Accelerated Dragon-ish ruleset (only on Black’s turn).
+  if (ruleset.side === 'black' && game.turn() === 'b') {
+    const piece = (sq: string) => game.get(sq as Parameters<Chess['get']>[0]);
+    const isPiece = (sq: string, type: string, color: 'w' | 'b') => {
+      const p = piece(sq);
+      return !!p && p.type === type && p.color === color;
+    };
+    const lastWhite = moves.at(-1);
+
+    // Move 2 after 1. e4 c5 <whiteMove>
+    if (moves.length === 3 && moves[0] === 'e4' && moves[1] === 'c5' && lastWhite) {
+      const bucket =
+        lastWhite === 'd4'
+          ? { id: 'b-m2-d4', move: 'cxd4', reason: '2. d4 → always capture 2…cxd4.' }
+          : lastWhite === 'Bc4'
+            ? {
+                id: 'b-m2-bc4',
+                move: 'e6',
+                reason: '2. Bc4 (Bowdler) → blunt with 2…e6 and prepare …d5!.',
+              }
+            : lastWhite === 'c3'
+              ? {
+                  id: 'b-m2-c3',
+                  move: 'Nf6',
+                  reason: '2. c3 (Alapin) → attack e4 immediately with 2…Nf6.',
+                }
+              : lastWhite === 'Qh5'
+                ? {
+                    id: 'b-m2-qh5',
+                    move: 'e6',
+                    reason: '2. Qh5 → 2…e6 defends c5 with Bf8 and prepares …Nf6.',
+                  }
+                : {
+                    id: 'b-m2-other',
+                    move: 'Nc6',
+                    reason: `2. ${lastWhite} falls in "everything else" → default 2…Nc6.`,
+                  };
+      const found = findRule(ruleset, bucket.id);
+      const rec = legalSan(game, bucket.move);
+      if (found && rec) add({ ...found, recommendedMove: rec, reason: bucket.reason });
+    }
+
+    // White just played d4 with Black’s pawn on c5 -> cxd4 (except free Nxe4 in 2. c3 Nf6 3. d4)
+    if (lastWhite === 'd4' && isPiece('c5', 'p', 'b') && isPiece('d4', 'p', 'w')) {
+      const freeNxe4 =
+        isPiece('c3', 'p', 'w') &&
+        isPiece('f6', 'n', 'b') &&
+        isPiece('b8', 'n', 'b') &&
+        isPiece('e4', 'p', 'w') &&
+        legalSan(game, 'Nxe4');
+      if (freeNxe4) {
+        const found = findRule(ruleset, 'b-m2-c3');
+        if (found) {
+          add({
+            ...found,
+            recommendedMove: freeNxe4,
+            avoidMove: legalSan(game, 'cxd4'),
+            reason: 'Alapin 3. d4? hangs e4 for free (Nb8 still home) → punish with 3…Nxe4!.',
+          });
+        }
+      } else {
+        const found = findRule(ruleset, 'b-core-cxd4');
+        const rec = legalSan(game, 'cxd4');
+        if (found && rec) {
+          add({
+            ...found,
+            recommendedMove: rec,
+            reason: 'White pushed d4 against your c5 pawn → universal …cxd4 capture.',
+          });
+        }
+      }
+    }
+
+    // White just played Bc4 -> …e6 (unless …g6 already played and Bf8 still home -> …Bg7 first)
+    if (lastWhite === 'Bc4' && moves.length <= 15 && isPiece('c4', 'b', 'w')) {
+      const found = findRule(ruleset, 'b-trig-bc4');
+      if (found) {
+        if (isPiece('g6', 'p', 'b') && isPiece('f8', 'b', 'b')) {
+          const rec = legalSan(game, 'Bg7');
+          if (rec) {
+            add({
+              ...found,
+              recommendedMove: rec,
+              avoidMove: legalSan(game, 'e6'),
+              reason: 'Bc4 appeared after …g6 → finish …Bg7 first before considering …e6.',
+            });
+          }
+        } else if (isPiece('e7', 'p', 'b')) {
+          const rec = legalSan(game, 'e6');
+          if (rec) {
+            add({
+              ...found,
+              recommendedMove: rec,
+              reason: 'White played Bc4 → blunt it immediately with …e6.',
+            });
+          }
+        }
+      }
+    }
+
+    // White just played Bg5 -> …h6 in Dragon (…g6 + Bg7), …O-O in uncastled non-Dragon
+    if (lastWhite === 'Bg5' && isPiece('g5', 'b', 'w')) {
+      const found = findRule(ruleset, 'b-trig-bg5');
+      if (found) {
+        if (isPiece('g6', 'p', 'b') && isPiece('g7', 'b', 'b') && isPiece('h7', 'p', 'b')) {
+          const rec = legalSan(game, 'h6');
+          if (rec) {
+            add({
+              ...found,
+              recommendedMove: rec,
+              reason:
+                'Dragon structure (…g6 + Bg7) vs Bg5 → play …h6 to protect Bg7 and gain luft.',
+            });
+          }
+        } else if (!isPiece('g6', 'p', 'b') && isPiece('e8', 'k', 'b')) {
+          const rec = legalSan(game, 'O-O');
+          if (rec) {
+            add({
+              ...found,
+              recommendedMove: rec,
+              avoidMove: legalSan(game, 'h6'),
+              reason: 'Non-Dragon (uncastled) vs Bg5 → castle …O-O first instead of …h6.',
+            });
+          }
+        }
+      }
+    }
+
+    // White just pushed e5 kicking Black’s f6 knight
+    if (lastWhite === 'e5' && isPiece('e5', 'p', 'w') && isPiece('f6', 'n', 'b')) {
+      const found = findRule(ruleset, 'b-trig-e5-kick');
+      if (found) {
+        if (isPiece('c3', 'p', 'w')) {
+          const rec = legalSan(game, 'Nd5');
+          if (rec) {
+            add({
+              ...found,
+              recommendedMove: rec,
+              reason: 'Alapin e5 kick (c3 blocks Nc3) → jump safely into the …Nd5 outpost.',
+            });
+          }
+        } else if (!isPiece('h3', 'p', 'w')) {
+          const rec = legalSan(game, 'Ng4');
+          if (rec) {
+            add({
+              ...found,
+              recommendedMove: rec,
+              reason: 'Unsupported e5 kick (no h3) → jump forward with …Ng4! attacking e5.',
+            });
+          }
+        }
+      }
+    }
+
+    // g8-knight placement after …e6 when Bf8 is already out on g7 or d6 -> …Ne7 / …Nge7
+    const playedE6 = moves.some((san, idx) => idx % 2 === 1 && san === 'e6');
+    if (
+      playedE6 &&
+      moves.length >= 9 &&
+      moves.length <= 15 &&
+      isPiece('g8', 'n', 'b') &&
+      (isPiece('g7', 'b', 'b') || isPiece('d6', 'b', 'b'))
+    ) {
+      const found = findRule(ruleset, 'b-trig-nf6-ne7');
+      const rec = legalSan(game, 'Ne7') ?? legalSan(game, 'Nge7');
+      if (found && rec) {
+        add({
+          ...found,
+          recommendedMove: rec,
+          avoidMove: legalSan(game, 'Nf6'),
+          reason:
+            'After …e6 with Bf8 already out (Bg7/Bd6) → develop the g8-knight to e7 to keep diagonals open and dodge e5/Bg5.',
+        });
       }
     }
   }

@@ -24,7 +24,7 @@ describe('RepertoireRulesScreen', () => {
     expect(html).toContain('Sync checklist');
   });
 
-  it('renders the pending Black scaffold ready for Black consolidation', () => {
+  it('renders the consolidated Black 1. e4 c5 Accelerated Dragon-ish ruleset with all three sections', () => {
     const html = renderToStaticMarkup(
       createElement(RepertoireRulesScreen, {
         modeSwitch: createElement('nav', null, 'Rules'),
@@ -32,8 +32,12 @@ describe('RepertoireRulesScreen', () => {
       }),
     );
 
-    expect(html).toContain('Black Repertoire Rules');
-    expect(html).toContain('Black’s consolidated ruleset isn’t locked in yet.');
-    expect(html).toContain('Back to White');
+    expect(html).toContain('1. e4 c5 Accelerated Dragon-ish');
+    expect(html).toContain('Move 2 (after 1. e4 c5)');
+    expect(html).toContain('Core Accelerated Dragon Setup');
+    expect(html).toContain('Universal Triggers &amp; Middlegame Rules');
+    expect(html).toContain('2…Nf6');
+    expect(html).toContain('Quiz me');
+    expect(html).toContain('Sync checklist');
   });
 });
