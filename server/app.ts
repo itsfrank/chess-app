@@ -1,6 +1,7 @@
 import { Chess } from 'chess.js';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { ServerEvent, SettingsInfo, Totals } from '../shared/protocol.ts';
+import { AgentSession } from './agent.ts';
 import { eventLine, type ChatService } from './chat.ts';
 import { listGames } from './chesscom.ts';
 import { MAX_PGN_CHARS } from './config.ts';
@@ -31,6 +32,8 @@ export type AppOptions = {
   drills?: DrillStore;
   /** Kept in memory only when omitted. */
   settings?: SettingsStore;
+  /** Kept in memory only when omitted. */
+  agent?: AgentSession;
 };
 
 const statusOf = (error: unknown, fallback: number) =>
@@ -41,6 +44,7 @@ export function createApp(options: AppOptions): Server {
   const { lifetime, chat, replay, opponent, repertoires, gameReview, profile } = options;
   const settings = options.settings ?? new SettingsStore();
   const drills = options.drills ?? new DrillStore();
+  const agent = options.agent ?? new AgentSession();
   const usage = (res: ServerResponse) =>
     sendJson(res, 200, { lifetime: replay?.initialLifetime ?? lifetime });
 
@@ -167,6 +171,66 @@ export function createApp(options: AppOptions): Server {
       throw new HttpError(404, 'Not found');
     });
 
+  /** Live SSE stream of `AgentState` updates for the browser Agent mode (and external listeners). */
+  const agentStream = (res: ServerResponse) => {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    const send = (state: unknown) => {
+      if (!res.destroyed) res.write(`event: state\ndata: ${JSON.stringify(state)}\n\n`);
+    };
+    const unsubscribe = agent.subscribe(send);
+    send(agent.snapshot());
+    const keepalive = setInterval(() => {
+      if (!res.destroyed) res.write(': keepalive\n\n');
+    }, 20_000);
+    res.on('close', () => {
+      clearInterval(keepalive);
+      unsubscribe();
+    });
+  };
+
+  /** `/api/agent` and `/api/agent/:action`: live board control for external agents. */
+  const agentRoutes = (req: IncomingMessage, res: ServerResponse) => {
+    const parsed = new URL(req.url!, 'http://localhost');
+    const [action, extra] = parsed.pathname.split('/').slice(3);
+    if (req.method === 'GET' && action === 'stream' && !extra) {
+      agentStream(res);
+      return;
+    }
+    void json(res, async signal => {
+      if (extra) throw new HttpError(404, 'Not found');
+      const key = `${req.method} ${action ?? ''}`.trim();
+      if (key === 'GET' || key === 'GET state') return agent.snapshot();
+      if (key === 'POST state' || key === 'PUT state') return agent.setState(await readJson(req));
+      if (key === 'POST move') return agent.playMove(await readJson(req));
+      if (key === 'POST arrows') return agent.setArrows(await readJson(req));
+      if (key === 'POST lines') return agent.setLines(await readJson(req));
+      if (key === 'POST navigate') return agent.navigate(await readJson(req));
+      if (key === 'POST reset') return agent.reset();
+      if (key === 'GET events') {
+        const since = parseNonNegativeInt(parsed.searchParams.get('since'), 0, 'since');
+        const actor = parseActorFilter(parsed.searchParams.get('actor'), 'any');
+        const snap = agent.snapshot();
+        return { seq: snap.seq, version: snap.version, events: agent.eventsSince(since, actor) };
+      }
+      if (key === 'GET wait') {
+        const since = parseNonNegativeInt(
+          parsed.searchParams.get('since'),
+          agent.snapshot().seq,
+          'since',
+        );
+        const timeout = parseNonNegativeInt(parsed.searchParams.get('timeout'), 30_000, 'timeout');
+        const actor = parseActorFilter(parsed.searchParams.get('actor'), 'user');
+        return agent.waitForEvent(since, timeout, actor, signal);
+      }
+      throw new HttpError(404, 'Not found');
+    });
+  };
+
   const chatTurn = async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const request = parseChatRequest(await readJson(req));
@@ -201,6 +265,7 @@ export function createApp(options: AppOptions): Server {
     else if (route === 'POST /api/games/review') void review(req, res);
     else if (/^\/api\/repertoires(\/|$)/.test(req.url ?? '')) void repertoire(req, res);
     else if (/^\/api\/drills(\/|$|\?)/.test(req.url ?? '')) void drillRoutes(req, res);
+    else if (/^\/api\/agent(\/|$|\?)/.test(req.url ?? '')) agentRoutes(req, res);
     else res.writeHead(404).end();
   });
 }
@@ -219,4 +284,19 @@ function parseFen(body: unknown): string {
     // Reported below.
   }
   throw new HttpError(400, 'Invalid position');
+}
+
+function parseNonNegativeInt(raw: string | null, fallback: number, name: string): number {
+  if (raw === null || raw === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0) {
+    throw new HttpError(400, `${name} must be a non-negative integer`);
+  }
+  return value;
+}
+
+function parseActorFilter(raw: string | null, fallback: 'user' | 'agent' | 'any') {
+  if (raw === null || raw === '') return fallback;
+  if (raw === 'user' || raw === 'agent' || raw === 'any') return raw;
+  throw new HttpError(400, 'actor must be "user", "agent", or "any"');
 }

@@ -214,3 +214,54 @@ export function applyChanges(graph: Graph, changes: Change[]): { graph: Graph; s
 export function formatPath(path: readonly string[]): string {
   return path.map((san, index) => (index % 2 === 0 ? `${index / 2 + 1}. ${san}` : san)).join(' ');
 }
+
+/** Formats a single sync or gap line up to `decisionPly` followed by the new move `toMove`. */
+export function formatSyncPgn(
+  moves: readonly string[],
+  decisionPly: number,
+  toMove: string,
+): string {
+  return formatPath([...moves.slice(0, decisionPly), toMove]);
+}
+
+/**
+ * Serializes a repertoire graph (with any accepted changes applied) back into
+ * standard PGN with nested variations so it can be re-imported into Chessbook.
+ * Each node's outgoing subtree is emitted once so transpositions stay linear in size
+ * while preserving every position and move edge.
+ */
+export function exportGraphToPgn(graph: Graph, name?: string): string {
+  const expanded = new Set<string>();
+
+  const renderFrom = (key: string, ply: number, forceNum: boolean): string => {
+    const node = graph.nodes[key];
+    if (!node || !node.moves.length || expanded.has(key)) return '';
+    expanded.add(key);
+
+    const [main, ...alts] = node.moves;
+    const parts: string[] = [];
+
+    const moveToken = (san: string, needNum: boolean) => {
+      const moveNum = Math.floor(ply / 2) + 1;
+      if (ply % 2 === 0) return `${moveNum}. ${san}`;
+      return needNum ? `${moveNum}... ${san}` : san;
+    };
+
+    parts.push(moveToken(main.san, forceNum));
+
+    for (const alt of alts) {
+      const altTail = renderFrom(alt.to, ply + 1, false);
+      const altText = [moveToken(alt.san, true), altTail].filter(Boolean).join(' ');
+      parts.push(`(${altText})`);
+    }
+
+    const tail = renderFrom(main.to, ply + 1, alts.length > 0);
+    if (tail) parts.push(tail);
+
+    return parts.join(' ');
+  };
+
+  const title = (name ?? 'Repertoire').replace(/"/g, "'");
+  const body = renderFrom(graph.root, 0, true);
+  return `[Event "${title}"]\n[Site "chess-app"]\n[Result "*"]\n\n${body ? `${body} *` : '*'}\n`;
+}

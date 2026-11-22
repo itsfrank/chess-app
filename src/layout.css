@@ -427,6 +427,11 @@ main.repertoire {
   gap: 2px 12px;
   padding-left: 16px;
 }
+.rule p.rule-description {
+  display: block;
+  padding-left: 0;
+  margin: 3px 0 6px;
+}
 .rule strong {
   min-width: 52px;
 }
@@ -601,4 +606,384 @@ main.repertoire {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* Agent interactive board screen */
+.agent-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 28px 36px 0 36px;
+  border-left: 1px solid var(--line);
+}
+.agent-header {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.agent-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.agent-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agent-connection {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.agent-api-help {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 12px 14px;
+}
+.agent-api-url {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.agent-api-help dl {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+.agent-api-help dd {
+  margin: 0 0 6px;
+}
+.agent-body {
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 6px 24px 0;
+}
+.agent-empty {
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+}
+.agent-section {
+  display: grid;
+  gap: 8px;
+}
+.agent-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.agent-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.agent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 9px;
+}
+.agent-lines {
+  display: grid;
+  gap: 10px;
+}
+.agent-line {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+}
+.agent-line-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.agent-line-moves,
+.agent-moves-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+.agent-analysis-drawer {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 900px) {
+  .agent .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .agent-panel {
+    height: 90dvh;
+    padding: 20px 16px 0;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}
+
+/* Repertoire Rules screen */
+main.rules-screen {
+  --board: max(
+    280px,
+    min(
+      100dvh - 264px,
+      100vw - var(--moves) - var(--pad-left) - var(--gutter) - var(--pad-right) -
+        var(--companion-min)
+    )
+  );
+}
+.rules-screen .board-toolbar {
+  margin-top: 8px;
+}
+.rules-legend-bar {
+  margin-top: 4px;
+  min-height: 30px;
+  padding-top: 6px;
+}
+.rules-legend-bar .legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.rules-board-callout {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0 var(--gutter);
+  padding: 9px 12px;
+}
+.rules-callout-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.rules-play-btn {
+  margin-left: auto;
+}
+.rules-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rules-side-switch {
+  display: flex;
+  flex-shrink: 0;
+}
+.rules-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.rules-search input {
+  flex: 1;
+  min-width: 0;
+}
+.rules-section {
+  margin-bottom: 20px;
+}
+.rules-section-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.rules-step {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+}
+.rules-cards {
+  display: grid;
+  gap: 8px;
+}
+.rule-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+}
+.rule-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  width: 100%;
+  text-align: left;
+}
+.rule-details {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding-left: 16px;
+}
+.rule-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+.rules-pending {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  padding: 12px 0;
+}
+.rules-quiz {
+  display: grid;
+  gap: 12px;
+}
+.quiz-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.quiz-feedback {
+  display: grid;
+  gap: 8px;
+}
+.quiz-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.sync-list {
+  display: grid;
+  gap: 2px;
+}
+.sync-toolbar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+}
+.sync-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 8px;
+}
+.sync-check {
+  padding-top: 2px;
+  cursor: pointer;
+}
+.sync-main {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.sync-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 8px;
+}
+.sync-main-wrap {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.sync-copy {
+  flex-shrink: 0;
+  padding-top: 2px;
+}
+.rule-head-right {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.rule-exceptions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.rules-unified-block {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+.rules-unified-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0 8px;
+}
+.gap-filters {
+  align-items: center;
+}
+.gap-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 0 12px 10px 44px;
+}
+.whatif-panel {
+  display: grid;
+  gap: 18px;
+}
+.whatif-block {
+  display: grid;
+  gap: 10px;
+}
+.whatif-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.whatif-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 8px;
+}
+.whatif-grid label {
+  display: grid;
+  gap: 3px;
+}
+.whatif-single-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rules-game-trace {
+  display: grid;
+  gap: 6px;
+}
+.rules-game-trace-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.rules-game-trace-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }

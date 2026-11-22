@@ -1,3 +1,4 @@
+import type { AgentMoveRequest, AgentNavigateRequest, AgentState } from '../shared/agent';
 import type {
   Analysis,
   PositionEval,
@@ -199,4 +200,22 @@ export const drills = {
   review: (id: string, solved: boolean) =>
     drillRequest<DrillCard>('POST', `/${id}/review`, { solved }),
   remove: (id: string) => drillRequest<{ removed: boolean }>('DELETE', `/${id}`),
+};
+
+async function agentRequest<T>(method: string, path = '', body?: unknown): Promise<T> {
+  const response = await fetch(`/api/agent${path}`, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) throw await failure(response);
+  return response.json();
+}
+
+/** Live board state shared with external agents. */
+export const agentApi = {
+  get: () => agentRequest<AgentState>('GET'),
+  move: (body: AgentMoveRequest) => agentRequest<AgentState>('POST', '/move', body),
+  navigate: (body: AgentNavigateRequest) => agentRequest<AgentState>('POST', '/navigate', body),
+  reset: () => agentRequest<AgentState>('POST', '/reset'),
 };

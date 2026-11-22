@@ -10,6 +10,13 @@ export function replay(moves: readonly string[]): Chess {
   return game;
 }
 
+/** The position reached by playing `moves` (SAN) from `startFen`. */
+export function replayFrom(startFen: string, moves: readonly string[]): Chess {
+  const game = new Chess(startFen);
+  for (const san of moves) game.move(san);
+  return game;
+}
+
 /** Whose turn it is after `plies` half-moves from the starting position. */
 export const sideToMove = (plies: number): PlayerColor => (plies % 2 === 0 ? 'white' : 'black');
 

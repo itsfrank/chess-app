@@ -1,4 +1,5 @@
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import { AgentSession } from './agent.ts';
 import { createApp } from './app.ts';
 import { ChatService } from './chat.ts';
 import { CLAUDE_BRIDGE, DRILLS_FILE, PORT, SETTINGS_FILE, splitModel } from './config.ts';
@@ -35,6 +36,7 @@ async function liveServices(gameReview: GameReviewService, profile: ProfileServi
 
 const settings = new SettingsStore(SETTINGS_FILE);
 const drills = new DrillStore(DRILLS_FILE);
+const agent = new AgentSession();
 /** Game review uses only Stockfish, so like the repertoires it also works beside a replay. */
 const gameReview = new GameReviewService({ depth: () => settings.current.gameReviewDepth });
 const profile = new ProfileService({ cachedReview: moves => gameReview.cachedReview(moves) });
@@ -44,7 +46,15 @@ const services = replayLog
   : await liveServices(gameReview, profile);
 /** Repertoire analysis uses only Stockfish and Lichess, so it also works beside a replay. */
 const repertoires = new RepertoireService({ depth: () => settings.current.repertoireDepth });
-const server = createApp({ ...services, repertoires, gameReview, profile, drills, settings });
+const server = createApp({
+  ...services,
+  repertoires,
+  gameReview,
+  profile,
+  drills,
+  settings,
+  agent,
+});
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`Chess API: http://127.0.0.1:${PORT}${replayLog ? ' (offline replay)' : ''}`);
@@ -55,6 +65,7 @@ const shutdown = () => {
   services.chat?.dispose();
   repertoires.dispose();
   gameReview.dispose();
+  agent.dispose();
   server.close();
   // Streaming responses would otherwise keep the process alive.
   server.closeAllConnections();

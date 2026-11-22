@@ -10,6 +10,7 @@ import type {
   PlayerColor,
 } from '../../shared/protocol';
 import type { Trace } from '../../shared/habits';
+import { auditGameRules, type GameRuleCheck } from '../../shared/repertoire-audit';
 import {
   coachDebriefPrompt,
   explainPrompt,
@@ -146,6 +147,10 @@ function GameReview(props: {
   const analysed = useGameReview(moves);
   const { review } = analysed;
   const repertoire = useRepertoireTrace(game);
+  const ruleAudit = useMemo(
+    () => (game ? auditGameRules(moves, game.playerColor) : null),
+    [game, moves],
+  );
   const keyMoments = useMemo(
     () => (game ? turningPoints(moves, review, game.playerColor) : []),
     [game, moves, review],
@@ -358,6 +363,33 @@ function GameReview(props: {
       );
     } catch (err) {
       setDrillNotice(err instanceof Error ? err.message : 'Could not save drills.');
+    }
+  };
+
+  const saveBrokenRules = async (broken: GameRuleCheck[]) => {
+    if (!game || !broken.length) return;
+    const inputs: DrillInput[] = broken.map(item => ({
+      moves: moves.slice(0, item.ply),
+      playerColor: game.playerColor,
+      played: item.played,
+      best: item.recommended,
+      loss: 15,
+      quality: 'mistake',
+      opening: `Rule: ${item.trigger} → ${item.action}`,
+      gameUrl: game.url,
+      playedAt: game.playedAt,
+      rating: game[game.playerColor].rating,
+    }));
+    try {
+      const result = await drillsApi.add(inputs);
+      onDrillsAdded?.(result.cards);
+      setDrillNotice(
+        result.added.length
+          ? `Saved ${result.added.length} broken-rule ${result.added.length === 1 ? 'drill' : 'drills'} to queue.`
+          : 'Broken rules already in drill queue.',
+      );
+    } catch (err) {
+      setDrillNotice(err instanceof Error ? err.message : 'Could not save rule drills.');
     }
   };
 
@@ -651,6 +683,14 @@ function GameReview(props: {
                   {repertoire && !spoilersHidden && (
                     <RepertoireNote {...repertoire} moves={moves} onSelectPly={selectMainlinePly} />
                   )}
+                  {ruleAudit && ruleAudit.checks.length > 0 && !spoilersHidden && (
+                    <RulesTraceNote
+                      followed={ruleAudit.followed}
+                      broken={ruleAudit.broken}
+                      onSelectPly={selectMainlinePly}
+                      onSaveBroken={() => void saveBrokenRules(ruleAudit.broken)}
+                    />
+                  )}
                   {!spoilersHidden && (
                     <AnalysisPanel
                       analysis={analysis}
@@ -696,6 +736,42 @@ function GameReview(props: {
         }
       />
     </main>
+  );
+}
+
+/** Opening playbook rule compliance for the reviewed game, with one-click drill export. */
+function RulesTraceNote(props: {
+  followed: GameRuleCheck[];
+  broken: GameRuleCheck[];
+  onSelectPly: (ply: number) => void;
+  onSaveBroken: () => void;
+}) {
+  const { followed, broken, onSelectPly, onSaveBroken } = props;
+  return (
+    <div className={`repertoire-trace rules-game-trace${broken.length ? ' deviation' : ''}`}>
+      <div className="rules-game-trace-head">
+        <span className="label">Rules</span>
+        <span>
+          {followed.length} followed
+          {broken.length > 0 && ` · ${broken.length} broken`}
+        </span>
+        {broken.length > 0 && <button onClick={onSaveBroken}>Save broken to Drills</button>}
+      </div>
+      {broken.length > 0 && (
+        <div className="rules-game-trace-chips">
+          {broken.map(item => (
+            <button
+              key={`${item.ply}-${item.ruleId}`}
+              className="rule-example-chip exception-chip"
+              title={`${item.trigger}: ${item.reason}`}
+              onClick={() => onSelectPly(item.ply + 1)}
+            >
+              {numberedMove(item.ply, item.played)} (rule: {item.recommended})
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

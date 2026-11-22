@@ -2,6 +2,7 @@
 import type { Square } from 'chess.js';
 import type { Finding, Rule } from './consolidation.ts';
 import type { Habits } from './habits.ts';
+import type { CoverageGap } from './repertoire-audit.ts';
 import type { Change, Graph } from './repertoire.ts';
 
 export type PlayerColor = 'white' | 'black';
@@ -229,6 +230,8 @@ export type RepertoireReport = RepertoireSummary & {
   settings: RepertoireSettings;
   /** Size of the PGN as imported, before any accepted change. */
   imported: { positions: number; decisions: number };
+  /** The PGN as imported (before accepted changes); omitted when identical to `graph`. */
+  importedGraph?: Graph;
   /** The repertoire with accepted changes applied. */
   graph: Graph;
   rules: Rule[];
@@ -244,6 +247,8 @@ export type RepertoireReport = RepertoireSummary & {
   reach: Record<string, number>;
   /** False while some opponent positions still lack explorer data. */
   reachComplete: boolean;
+  /** Uncovered opponent replies above the frequency cutoff, with rule and engine hints. */
+  gaps: CoverageGap[];
   job: RepertoireJob;
   engineDepth: number;
 };

@@ -1,27 +1,32 @@
 import { Activity, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isDrillDue } from '../shared/drills';
-import type { DrillCard } from '../shared/protocol';
+import type { DrillCard, PlayerColor } from '../shared/protocol';
 import { drills as drillsApi } from './api';
 import { App } from './App';
+import { AgentScreen } from './components/Agent';
 import { DrillsScreen } from './components/Drills';
 import { GamesScreen } from './components/Games';
 import { RepertoireScreen } from './components/Repertoire';
+import { RepertoireRulesScreen } from './components/RepertoireRules';
 import { SettingsDialog } from './components/Settings';
 import { SettingsContext, useSettingsLoader } from './settings';
 import type { SparRequest } from './spar';
 
-type Mode = 'board' | 'games' | 'drills' | 'repertoire';
+type Mode = 'board' | 'games' | 'drills' | 'repertoire' | 'rules' | 'agent';
 const MODES: [Mode, string][] = [
   ['board', 'Board'],
   ['games', 'My games'],
   ['drills', 'Drills'],
   ['repertoire', 'Repertoire'],
+  ['rules', 'Rules'],
+  ['agent', 'Agent'],
 ];
 const MODE_KEY = 'chess-app.mode';
 
 /**
  * Switches between the board with its companion, the user's chess.com games,
- * spaced-repetition mistake drills, and the repertoire screen, and holds the settings they share.
+ * spaced-repetition mistake drills, the repertoire screen, interactive
+ * repertoire rules, and the live agent board, holding the settings they share.
  */
 export function Root() {
   const [mode, setMode] = useState<Mode>(() => {
@@ -32,6 +37,7 @@ export function Root() {
   const [dueDrills, setDueDrills] = useState(0);
   const [drillsRefresh, setDrillsRefresh] = useState(0);
   const [sparSeed, setSparSeed] = useState<SparRequest | null>(null);
+  const [rulesSeed, setRulesSeed] = useState<{ side: PlayerColor; token: number } | null>(null);
   const sparCounter = useRef(0);
 
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
@@ -69,6 +75,14 @@ export function Root() {
       const id = ++sparCounter.current;
       setSparSeed({ ...request, id });
       selectMode('board');
+    },
+    [selectMode],
+  );
+
+  const handleOpenRules = useCallback(
+    (side: PlayerColor) => {
+      setRulesSeed(prev => ({ side, token: (prev?.token ?? 0) + 1 }));
+      selectMode('rules');
     },
     [selectMode],
   );
@@ -123,7 +137,19 @@ export function Root() {
         />
       </Activity>
       <Activity mode={mode === 'repertoire' ? 'visible' : 'hidden'}>
-        <RepertoireScreen modeSwitch={modeSwitch} />
+        <RepertoireScreen modeSwitch={modeSwitch} onOpenRules={handleOpenRules} />
+      </Activity>
+      <Activity mode={mode === 'rules' ? 'visible' : 'hidden'}>
+        <RepertoireRulesScreen
+          key={rulesSeed?.token ?? 0}
+          modeSwitch={modeSwitch}
+          initialSide={rulesSeed?.side}
+          onSpar={handleSpar}
+          onDrillsAdded={handleDrillsAdded}
+        />
+      </Activity>
+      <Activity mode={mode === 'agent' ? 'visible' : 'hidden'}>
+        <AgentScreen modeSwitch={modeSwitch} />
       </Activity>
       {settingsOpen && <SettingsDialog onClose={closeSettings} />}
     </SettingsContext>

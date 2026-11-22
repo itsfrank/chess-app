@@ -91,7 +91,25 @@ it('evaluates every position and weights lines by how often opponents play them'
   expect(report.reachComplete).toBe(true);
   const afterD5 = Object.values(report.graph.nodes).find(node => node.path.join(' ') === 'd4 d5')!;
   expect(report.reach[afterD5.key]).toBe(0.5);
+  expect(Array.isArray(report.gaps)).toBe(true);
   expect(() => repertoires.analyze(id, [1234])).toThrow('Invalid rating range');
+});
+
+it('surfaces uncovered opponent replies above the frequency cutoff in report.gaps', async () => {
+  const repertoires = service(async (fen): Promise<Record<string, number>> => {
+    // At 1. d4, opponent plays d5 (50%), Nf6 (25%), and uncovered c5 (15%).
+    if (fen.includes(' 3P4 ') || fen.split(' ')[0].includes('3P4')) {
+      return { d5: 0.5, Nf6: 0.25, c5: 0.15 };
+    }
+    return { d5: 0.5, Nf6: 0.25 };
+  });
+  const { id } = repertoires.import({ pgn: PGN });
+  repertoires.analyze(id);
+  await expect.poll(() => repertoires.report(id).job.running).toBe(false);
+  const report = repertoires.report(id);
+  const c5Gap = report.gaps.find(gap => gap.opponentMove === 'c5');
+  expect(c5Gap).toBeDefined();
+  expect(c5Gap?.ruleSuggestion?.move).toBe('d5');
 });
 
 it('waits out the explorer rate limit instead of abandoning the frequencies', async () => {
@@ -133,8 +151,10 @@ it('compares the player’s games with the repertoire and adopts a move they kee
   await expect.poll(() => repertoires.report(imported.id).job.running).toBe(false);
   expect(repertoires.report(imported.id).evals[habit.finding.after.key]).toBeDefined();
 
+  expect(imported.importedGraph).toBeUndefined();
   const accepted = repertoires.accept(imported.id, habit.finding.id);
   expect(accepted.changes).toMatchObject([{ from: 'cxd5', to: 'Nc3' }]);
+  expect(accepted.importedGraph?.nodes[habit.finding.key]?.moves.map(m => m.san)).toEqual(['cxd5']);
   // Those games now follow the repertoire, and the one that took on d5 is the deviation.
   expect(accepted.habits).toMatchObject({
     exits: { deviation: 1 },

@@ -21,6 +21,7 @@ import {
   type Change,
   type Graph,
 } from '../shared/repertoire.ts';
+import { findCoverageGaps } from '../shared/repertoire-audit.ts';
 import { reachProbabilities } from '../shared/soundness.ts';
 import {
   DEFAULT_RATINGS,
@@ -53,6 +54,7 @@ type Stored = {
 type Computed = {
   version: string;
   imported: { positions: number; decisions: number };
+  importedGraph: Graph;
   graph: Graph;
   skipped: Set<string>;
   /** Where each change was made, looked up before it was applied. */
@@ -198,6 +200,7 @@ export class RepertoireService {
     const result: Computed = {
       version,
       imported: { positions: Object.keys(base.nodes).length, decisions: decisionCount(base) },
+      importedGraph: base,
       graph,
       skipped,
       changePaths,
@@ -317,10 +320,20 @@ export class RepertoireService {
       frequencyTotal: targets.frequencies.length,
       error: this.jobs.get(id)?.error ?? this.errors.get(id) ?? null,
     };
+    const reach = reachProbabilities(computed.graph, frequencies);
+    const gaps = findCoverageGaps(computed.graph, frequencies, reach, evals, {
+      minReach: 1 / 300,
+      maxResults: 60,
+    }).map(gap => {
+      if (gap.evaluation) return gap;
+      const cached = this.evaluator.cached(gap.afterKey);
+      return cached ? { ...gap, evaluation: cached.evaluation, engineBest: cached.best } : gap;
+    });
     return {
       ...this.summary(stored),
       settings: stored.settings,
       imported: computed.imported,
+      ...(stored.changes.length > 0 ? { importedGraph: computed.importedGraph } : {}),
       graph: computed.graph,
       rules: computed.rules,
       findings: computed.findings,
@@ -339,8 +352,9 @@ export class RepertoireService {
         path: computed.changePaths.get(change.id) ?? [],
       })),
       evals,
-      reach: reachProbabilities(computed.graph, frequencies),
+      reach,
       reachComplete: frequencyDone === targets.frequencies.length,
+      gaps,
       job,
       engineDepth: this.depth(),
     };

@@ -18,12 +18,15 @@ import {
   type PlanLine,
   type RepNode,
 } from './repertoire.ts';
+import { describeRule } from './rule-description.ts';
 
 /** Positions sharing the player's own piece placement, and what is played in each. */
 export type Rule = {
   signature: string;
   /** The player's pieces that have left their starting squares, e.g. "Nf3 Bg2 c4 d4 g3". */
   setup: string;
+  /** Plain-English summary of the setup, usual move, and any exceptions. */
+  description: string;
   total: number;
   /** Most played first. */
   moves: { san: string; keys: string[] }[];
@@ -86,7 +89,12 @@ export function findRules(graph: Graph): { rules: Rule[]; ruleOf: Map<string, Ru
     if (!isMine(graph, node) || !node.moves.length) continue;
     const { signature, setup } = ownPlacement(graph, node);
     let rule = bySignature.get(signature);
-    if (!rule) bySignature.set(signature, (rule = { signature, setup, total: 0, moves: [] }));
+    if (!rule) {
+      bySignature.set(
+        signature,
+        (rule = { signature, setup, description: '', total: 0, moves: [] }),
+      );
+    }
     rule.total++;
     ruleOf.set(node.key, rule);
     for (const { san } of node.moves) {
@@ -97,12 +105,11 @@ export function findRules(graph: Graph): { rules: Rule[]; ruleOf: Map<string, Ru
   }
   const rules = [...bySignature.values()];
   for (const rule of rules) rule.moves.sort((a, b) => b.keys.length - a.keys.length);
-  return {
-    rules: rules
-      .filter(rule => rule.moves[0].keys.length >= 2)
-      .sort((a, b) => b.total - a.total || a.setup.localeCompare(b.setup)),
-    ruleOf,
-  };
+  const kept = rules
+    .filter(rule => rule.moves[0].keys.length >= 2)
+    .sort((a, b) => b.total - a.total || a.setup.localeCompare(b.setup));
+  for (const rule of kept) rule.description = describeRule(graph, rule);
+  return { rules: kept, ruleOf };
 }
 
 const legalSans = (fen: string) => new Set(new Chess(fen).moves());

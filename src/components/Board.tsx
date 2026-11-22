@@ -23,6 +23,8 @@ export type SquareBadge = { square: Square; glyph: string; className: string; ti
 /** A click-selected piece, plus its destination once a promotion choice is pending. */
 type Selection = { fen: string; from: Square; to?: Square };
 
+export type SquareHighlight = { square: Square; color: string };
+
 export function Board(props: {
   position: Chess;
   flipped: boolean;
@@ -35,6 +37,8 @@ export function Board(props: {
   activeArrow: string | null;
   /** Candidate moves from the analysis panel, drawn dotted. */
   candidates: Annotation[];
+  /** Optional square highlights drawn beneath pieces. */
+  highlights?: SquareHighlight[];
   /** Rendered to the left of the board. */
   evalBar: ReactNode;
   /** A verdict pinned to the corner of a square, such as the quality of the move that landed there. */
@@ -64,6 +68,13 @@ export function Board(props: {
   const squareStyles: Record<string, CSSProperties> = {};
   const lastMove = position.history({ verbose: true }).at(-1);
   if (lastMove) squareStyles[lastMove.from] = squareStyles[lastMove.to] = LAST_MOVE;
+  for (const highlight of props.highlights ?? []) {
+    squareStyles[highlight.square] = {
+      ...squareStyles[highlight.square],
+      backgroundImage: `linear-gradient(${highlight.color}38, ${highlight.color}38)`,
+      boxShadow: `inset 0 0 0 3px ${highlight.color}cc`,
+    };
+  }
   for (const square of targets) {
     squareStyles[square] = { ...squareStyles[square], boxShadow: 'inset 0 0 0 5px #6b5a3399' };
   }

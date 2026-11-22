@@ -1,8 +1,15 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Chess } from 'chess.js';
 import type { Finding } from '../../shared/consolidation';
-import { RATING_BUCKETS, type Annotation, type RepertoireReport } from '../../shared/protocol';
-import { positionKey } from '../../shared/repertoire';
+import {
+  RATING_BUCKETS,
+  type Annotation,
+  type PlayerColor,
+  type RepertoireReport,
+} from '../../shared/protocol';
+import { exportGraphToPgn, positionKey } from '../../shared/repertoire';
+import { auditRulesAgainstGraph } from '../../shared/repertoire-audit';
+import { REPERTOIRE_RULESETS } from '../../shared/repertoire-rules';
 import { isCommon } from '../../shared/habits';
 import { auditMoves, verdictOf } from '../../shared/soundness';
 import { useRepertoire, type RepertoireState } from '../hooks/useRepertoire';
@@ -12,9 +19,11 @@ import { Board } from './Board';
 import {
   AcceptedList,
   AuditList,
+  GapList,
   HabitList,
   ProposalList,
   RuleList,
+  WhatIfPanel,
   AUDIT_THRESHOLD,
   numbered,
   type Proposal,
@@ -25,7 +34,7 @@ const CURRENT_COLOR = '#d9c48a';
 const PROPOSED_COLOR = '#60a5fa';
 /** Order of proposals by what the engine made of them. */
 const RANK = { sound: 0, pending: 1, unsound: 2 };
-type Tab = 'proposals' | 'habits' | 'unsound' | 'rules' | 'accepted';
+type Tab = 'proposals' | 'gaps' | 'whatif' | 'habits' | 'unsound' | 'rules' | 'accepted';
 
 /** What the board is showing: a line from the start, and the moves to draw from its end. */
 export type View = { path: string[]; current?: string; proposed?: string };
@@ -49,10 +58,16 @@ function arrowsFor(fen: string, view: View): Annotation[] {
 /**
  * The repertoire screen: the board on the left shows the position a proposal
  * is about, and the panel on the right lists proposals to simplify the
- * imported repertoire, moves the engine distrusts, the rules the repertoire
- * already follows, and the changes accepted so far.
+ * imported repertoire, coverage gaps, what-if rule tests, moves the engine distrusts,
+ * rules, and accepted changes.
  */
-export function RepertoireScreen({ modeSwitch }: { modeSwitch: ReactNode }) {
+export function RepertoireScreen({
+  modeSwitch,
+  onOpenRules,
+}: {
+  modeSwitch: ReactNode;
+  onOpenRules?: (side: PlayerColor) => void;
+}) {
   const state = useRepertoire();
   const { report } = state;
   const [view, setView] = useState<View>({ path: [] });
@@ -118,12 +133,26 @@ export function RepertoireScreen({ modeSwitch }: { modeSwitch: ReactNode }) {
   const node = report?.graph.nodes[key];
   const flipped = report?.side === 'black';
 
-  const tabs: [Tab, string, number][] = report
+  const [gapCutoff, setGapCutoff] = useState<number>(150);
+
+  const gapCount = useMemo(
+    () => (report?.gaps ?? []).filter(gap => gap.reach >= 1 / gapCutoff).length,
+    [report?.gaps, gapCutoff],
+  );
+  const playbookRuleCount = useMemo(() => {
+    if (!report) return 0;
+    const ruleset = REPERTOIRE_RULESETS[report.side ?? report.graph.side];
+    return Object.keys(auditRulesAgainstGraph(ruleset, report.graph)).length;
+  }, [report]);
+
+  const tabs: [Tab, string, number | null][] = report
     ? [
         ['proposals', 'Proposals', proposals.filter(item => !item.dismissed).length],
+        ['gaps', 'Gaps', gapCount],
+        ['whatif', 'What-If', null],
         ['habits', 'Your games', habits.filter(item => !item.dismissed).length],
         ['unsound', 'Unsound', audits.length],
-        ['rules', 'Rules', report.rules.length],
+        ['rules', 'Rules', playbookRuleCount + report.rules.length],
         ['accepted', 'Accepted', report.changes.length],
       ]
     : [];
@@ -167,7 +196,7 @@ export function RepertoireScreen({ modeSwitch }: { modeSwitch: ReactNode }) {
                 <span className="arrow-legend">
                   <i style={{ background: CURRENT_COLOR }} /> current
                   <i style={{ background: PROPOSED_COLOR }} />{' '}
-                  {tab === 'unsound' ? 'engine' : 'proposed'}
+                  {tab === 'unsound' ? 'engine' : tab === 'gaps' ? 'suggested' : 'proposed'}
                 </span>
               )}
             </div>
@@ -190,7 +219,7 @@ export function RepertoireScreen({ modeSwitch }: { modeSwitch: ReactNode }) {
                     aria-selected={tab === name}
                     onClick={() => setTab(name)}
                   >
-                    {title} <span className="count">{count}</span>
+                    {title} {count !== null && <span className="count">{count}</span>}
                   </button>
                 ))}
               </div>
@@ -205,6 +234,17 @@ export function RepertoireScreen({ modeSwitch }: { modeSwitch: ReactNode }) {
                     onAccept={state.accept}
                     onDismiss={state.dismiss}
                   />
+                )}
+                {tab === 'gaps' && (
+                  <GapList
+                    report={report}
+                    onView={setView}
+                    cutoff={gapCutoff}
+                    onCutoffChange={setGapCutoff}
+                  />
+                )}
+                {tab === 'whatif' && (
+                  <WhatIfPanel key={report.id} report={report} currentKey={key} onView={setView} />
                 )}
                 {tab === 'habits' && (
                   <HabitList
@@ -221,7 +261,9 @@ export function RepertoireScreen({ modeSwitch }: { modeSwitch: ReactNode }) {
                 {tab === 'unsound' && (
                   <AuditList report={report} audits={audits} onView={setView} />
                 )}
-                {tab === 'rules' && <RuleList report={report} onView={setView} />}
+                {tab === 'rules' && (
+                  <RuleList report={report} onView={setView} onOpenRules={onOpenRules} />
+                )}
                 {tab === 'accepted' && (
                   <AcceptedList
                     report={report}
@@ -333,6 +375,24 @@ function Header(props: {
         <button disabled={state.busy} onClick={() => file.current?.click()}>
           Import PGN
         </button>
+        {report && (
+          <button
+            disabled={state.busy}
+            title="Download updated PGN (including accepted changes) for Chessbook"
+            onClick={() => {
+              const pgn = exportGraphToPgn(report.graph, report.name);
+              const blob = new Blob([pgn], { type: 'application/x-chess-pgn' });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement('a');
+              link.href = url;
+              link.download = `${report.name.replace(/[^\w-]+/g, '-').toLowerCase()}.pgn`;
+              link.click();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }}
+          >
+            Export PGN
+          </button>
+        )}
         {report && (
           <button
             disabled={state.busy}
