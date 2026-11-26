@@ -246,30 +246,39 @@ const WHITE_RULESET: SideRuleset = {
         {
           id: 'trig-early-c5',
           trigger: 'Early …c5 with d5 empty (before Bg2)',
-          action: 'Push d5, then c4',
-          summary: 'Grab the d5 square before Black can contest it, then clamp down with c4.',
+          action: 'Push d5 (if …e6 guards d5 without c4, play c4 first)',
+          summary:
+            'Grab d5 right away — unless Black already has …e6 guarding d5 and you haven’t played c4 yet, in which case support d5 with c4 first so you can recapture cxd5.',
           details: [
-            'Applies before Bg2 is on the board — once you have castled in the Fianchetto KID (6…c5), keep 7. Nc3 instead so Bg2 stays open.',
+            'Without …e6 (1. d4 c5 or 1. d4 Nf6 2. Nf3 c5): push d5 immediately (…Nxd5?? hangs to Qxd5).',
+            'With …e6 and no c4 yet (1. d4 e6 2. Nf3 c5): play 3. c4 first (+0.21) so 3…exd5 isn’t forcing Qxd5 into tempo; follow with 4. d5 vs 3…Nf6, 4. cxd5 vs 3…d5, or 4. Nxd4 Nc6 5. g3 Nf6 6. Bg2.',
+            'Once you have castled in the Fianchetto KID (6…c5 with Bg2 out): keep 7. Nc3 instead so Bg2 stays open.',
           ],
           tags: ['c5', 'd5', 'c4', 'benoni', 'early', 'space'],
           examples: [
-            {
-              id: 'trig-early-c5-e6',
-              label: '1…e6 2. Nf3 c5 → 3. d5',
-              moves: ['d4', 'e6', 'Nf3', 'c5', 'd5', 'exd5', 'c4', 'd6', 'Nc3'],
-              decisionPly: 4,
-              avoid: 'c4',
-              note: 'Push 3. d5 first while d5 is empty (rather than 3. c4), then follow up with c4.',
-              quiz: true,
-              quizPrompt:
-                'Black plays an early 2…c5 with d5 empty (before Bg2). What overrides setup?',
-            },
             {
               id: 'trig-early-c5-nf6',
               label: '1…Nf6 2. Nf3 c5 → 3. d5',
               moves: ['d4', 'Nf6', 'Nf3', 'c5', 'd5', 'e6', 'c4', 'exd5', 'cxd5', 'd6'],
               decisionPly: 4,
-              note: 'Same universal rule: d5 is free before Bg2, so push 3. d5 then c4.',
+              note: 'No …e6 pawn guarding d5 (…Nxd5?? loses to Qxd5), so push 3. d5 immediately then c4.',
+              quiz: true,
+              quizPrompt:
+                'Black plays 1. d4 Nf6 2. Nf3 c5 (d5 empty, no …e6 pawn). What overrides setup?',
+            },
+            {
+              id: 'trig-early-c5-benoni',
+              label: '1…Nf6 2. Nf3 e6 3. c4 c5 → 4. d5',
+              moves: ['d4', 'Nf6', 'Nf3', 'e6', 'c4', 'c5', 'd5', 'exd5', 'cxd5', 'd6'],
+              decisionPly: 6,
+              note: '…e6 guards d5, and c4 is already on the board to recapture cxd5 — push 4. d5!',
+            },
+            {
+              id: 'trig-early-c5-e6',
+              label: '1…e6 2. Nf3 c5 → 3. c4 first',
+              moves: ['d4', 'e6', 'Nf3', 'c5', 'c4', 'cxd4', 'Nxd4', 'Nc6', 'g3', 'Nf6', 'Bg2'],
+              decisionPly: 4,
+              note: '…e6 guards d5 and c4 isn’t played yet, so support d5 with 3. c4 first (avoids 3. d5 exd5 4. Qxd5).',
             },
           ],
         },
@@ -417,24 +426,37 @@ const WHITE_RULESET: SideRuleset = {
       rules: [
         {
           id: 'spec-qga',
-          trigger: 'QGA (2…dxc4)',
-          action: '3. e3 → 4. a4 vs 3…b5, else 4. Nf3 → 5. Bxc4',
+          trigger: '…dxc4 before g3 (QGA vs Catalan split)',
+          action: 'Before g3 → e3 (then a4! vs …b5 / Bxc4) · After g3 → stay Catalan',
           summary:
-            'Play 3. e3 calmly. Punish 3…b5 with the 4. a4! trap; against everything else play 4. Nf3 → 5. Bxc4 (or 5. Nc3 vs 4…Be6).',
+            'Whenever Black takes …dxc4 before you’ve played g3, enter QGA with e3 (punishing …b5 with a4! and reclaiming c4 with Bxc4). Once g3 is already played, stay Catalan (Bg2 → O-O → Qc2).',
           details: [
-            'Against 3…b5: 4. a4! undermines the pawn chain (4…c6 5. axb5 cxb5 6. Qf3 wins the a8 rook).',
+            'Applies to 2…dxc4, 1…Nf6 2. Nf3 d5 3. c4 dxc4, and 3. Nf3 dxc4 after 2…e6 or 2…c6 (all → e3).',
+            'Against …b5: a4! undermines the pawn chain (in 2…dxc4 3. e3 b5 4. a4 c6 5. axb5 cxb5 6. Qf3 wins a8; in Slav 4. e3 b5 5. a4! is #1).',
+            'Tactical bonus vs 2…Nc6 3. Nf3 dxc4: 4. d5! (+0.90) bounces the knight since Nf3 covers e5 and d5 is unguarded.',
             'Against 4…Be6 (trying to cling to c4): develop 5. Nc3 instead of 5. Bxc4.',
           ],
-          tags: ['qga', 'dxc4', 'e3', 'a4', 'b5', 'trap', 'nf3', 'bxc4', 'nc3'],
+          tags: ['qga', 'dxc4', 'e3', 'a4', 'b5', 'trap', 'nf3', 'bxc4', 'nc3', 'catalan'],
           examples: [
             {
               id: 'spec-qga-e3',
               label: '2…dxc4 → 3. e3',
               moves: ['d4', 'd5', 'c4', 'dxc4', 'e3', 'Nf6', 'Nf3', 'e6', 'Bxc4'],
               decisionPly: 4,
-              note: 'Quiet 3. e3 prepares Bxc4 and sets the 3…b5 4. a4! trap.',
+              note: 'Before g3 is played, quiet 3. e3 prepares Bxc4 and sets the 3…b5 4. a4! trap.',
               quiz: true,
-              quizPrompt: 'Queen’s Gambit Accepted (2…dxc4). What is your move 3?',
+              quizPrompt: 'Queen’s Gambit Accepted (2…dxc4, before g3). What is your move 3?',
+            },
+            {
+              id: 'spec-qga-e6-dxc4',
+              label: '2…e6 3. Nf3 dxc4 → 4. e3',
+              moves: ['d4', 'd5', 'c4', 'e6', 'Nf3', 'dxc4', 'e3', 'Nf6', 'Bxc4'],
+              decisionPly: 6,
+              avoid: 'g3',
+              note: 'Still no g3 on the board → play 4. e3 (+0.30 vs 4. g3 +0.12) to transpose straight into your QGA lines.',
+              quiz: true,
+              quizPrompt:
+                'After 1. d4 d5 2. c4 e6 3. Nf3 dxc4 (g3 not played yet). 4. e3 or 4. g3?',
             },
             {
               id: 'spec-qga-a4',
@@ -809,7 +831,8 @@ const WHITE_RULESET: SideRuleset = {
       decisionPly: 4,
       fromMove: 'c4',
       toMove: 'd5',
-      note: 'Follows the early …c5 with d5 empty → push d5, then c4 rule.',
+      note: 'Optional consistency swap: keeping 3. c4 (+0.21) is stronger than 3. d5 (−0.13) now that the 5…Nxd4 tail is trimmed.',
+      optional: true,
     },
     {
       id: 'sync-benoni-nf3',
@@ -892,6 +915,24 @@ const WHITE_RULESET: SideRuleset = {
       fromMove: 'Qb3',
       toMove: 'Ne5',
       note: 'Locked in: makes the …Bg4 (with Nf3 out) → kick with Ne5 first rule 2-for-2.',
+    },
+    {
+      id: 'sync-e6-dxc4-e3',
+      title: 'QGD 3. Nf3 dxc4: 4. g3 → 4. e3',
+      moves: ['d4', 'd5', 'c4', 'e6', 'Nf3', 'dxc4', 'e3', 'Nf6', 'Bxc4'],
+      decisionPly: 6,
+      fromMove: 'g3',
+      toMove: 'e3',
+      note: 'Before g3 is played, …dxc4 → e3 (+0.30 vs +0.12) transposes directly into your QGA book.',
+    },
+    {
+      id: 'sync-c6-dxc4-e3',
+      title: 'Slav 3. Nf3 dxc4: 4. g3 → 4. e3',
+      moves: ['d4', 'd5', 'c4', 'c6', 'Nf3', 'dxc4', 'e3', 'b5', 'a4'],
+      decisionPly: 6,
+      fromMove: 'g3',
+      toMove: 'e3',
+      note: 'Before g3 is played, …dxc4 → e3 (+0.38 vs +0.14) and meets 4…b5 with 5. a4! (+0.43).',
     },
   ],
 };
@@ -1003,12 +1044,11 @@ const BLACK_RULESET: SideRuleset = {
         {
           id: 'b-m2-c3',
           trigger: '2. c3 (Alapin)',
-          action: '2…Nf6 → 3. e5 Nd5 · 3. d4 Nxe4!',
+          action: '2…Nf6 → 3. e5 Nd5 · 3. d4 / 3. Nf3 → 3…Nxe4!',
           summary: 'Attack e4 immediately with 2…Nf6, unifying both Alapins around …Nf6 → …Nd5.',
           details: [
             'Against 3. e5: hop to 3…Nd5! (c3 blocks Nc3, so your knight sits safely and …d6/…Nc6 undermine e5).',
-            'Against 3. d4?: grab the undefended pawn with 3…Nxe4! (−0.80 — Nb8 is still home so d4–d5 forks nothing).',
-            'Against 3. Nf3: 3…Nc6 transposes straight into 2. Nf3 Nc6 3. c3 Nf6.',
+            'Against 3. d4? or 3. Nf3?: grab the undefended e4 pawn immediately with 3…Nxe4! (−0.80 to −0.88 — Nb8 is still home so d4–d5 forks nothing).',
           ],
           tags: ['alapin', 'c3', 'nf6', 'nd5', 'nxe4', 'e5'],
           examples: [
@@ -1047,10 +1087,10 @@ const BLACK_RULESET: SideRuleset = {
             },
             {
               id: 'b-m2-c3-nf3',
-              label: '2. c3 Nf6 3. Nf3 → 3…Nc6',
-              moves: ['e4', 'c5', 'c3', 'Nf6', 'Nf3', 'Nc6', 'e5', 'Nd5'],
+              label: '2. c3 Nf6 3. Nf3? → 3…Nxe4!',
+              moves: ['e4', 'c5', 'c3', 'Nf6', 'Nf3', 'Nxe4', 'd4', 'e6'],
               decisionPly: 5,
-              note: 'Transposes directly into your delayed Alapin (2. Nf3 Nc6 3. c3 Nf6).',
+              note: 'White left e4 undefended — grab it immediately with 3…Nxe4! (−0.88, Stockfish #1).',
             },
           ],
         },
@@ -1291,13 +1331,15 @@ const BLACK_RULESET: SideRuleset = {
         {
           id: 'b-trig-bc4',
           trigger: 'White plays Bc4',
-          action: '…e6 (unless …g6 is already played → …Bg7 first)',
-          summary: 'Blunt Bc4 immediately with …e6 (8-for-8 in book) and prepare …d5 with tempo.',
+          action: '…e6 (after …g6 → …Bg7 first; Open Sicilian Dragon → …O-O)',
+          summary:
+            'Blunt Bc4 immediately with …e6 and prepare …d5 with tempo — except in Dragon setups where …Bg7 or …O-O comes first.',
           details: [
-            'Only exception: if you have already played …g6, finish …Bg7 first — playing …e6 with g7 empty leaves serious dark-square holes (~100cp worse).',
-            'In the Alapin after 7. Bc4, upgrade 7…dxe5 → 7…e6 (saves 3 decisions, 0 open lines).',
+            'If you already played …g6 and Bf8 is still home: finish …Bg7 first (e.g. Grand Prix 4. Bc4 Bg7 — playing …e6 with g7 empty leaves serious dark-square holes).',
+            'In the Open Sicilian Accelerated Dragon (…Bg7 and …Nf6 already out): simply castle 7…O-O (+0.13) instead of weakening d6 with …e6.',
+            'In the Alapin after 7. Bc4 (if it comes up): meet it with 7…e6.',
           ],
-          tags: ['bc4', 'e6', 'bg7', 'g6', 'alapin'],
+          tags: ['bc4', 'e6', 'bg7', 'g6', 'o-o', 'alapin'],
           examples: [
             {
               id: 'b-trig-bc4-alapin',
@@ -1488,11 +1530,11 @@ const BLACK_RULESET: SideRuleset = {
           summary:
             'The e5 kick is only scary if your knight is forced back to g8 — check these three active escapes first.',
           details: [
-            '1. …Nd5 when c3 blocks Nc3 (Alapin — White cannot kick the knight off d5).',
-            '2. …Ng4 (or …Ne4) to attack the overextended e5 pawn whenever h3 isn’t played.',
-            '3. …d5! counter-striking Bc4, or …dxe5 trading the pawn off if …d6 is on the board.',
+            '1. …Nd5 when d5 is safe (c3 blocks Nc3 in the Alapin, or c6 supports d5 after 5. Nxc6 bxc6 6. Qd4 Nf6 7. e5 Nd5).',
+            '2. …Ng4 (or …Ne4 when …d5 is already played) to attack the overextended e5 pawn whenever h3 isn’t played.',
+            '3. …d5! counter-striking Bc4, or …dxe5 trading the pawn off if …d6 is on the board. (In the Smith-Morra before …Nf6, 7. e5 is met by 7…Nh6.)',
           ],
-          tags: ['e5', 'kick', 'nd5', 'ng4', 'ne4', 'nf6'],
+          tags: ['e5', 'kick', 'nd5', 'ng4', 'ne4', 'nf6', 'nh6'],
           examples: [
             {
               id: 'b-trig-e5-nd5',
@@ -1679,7 +1721,7 @@ const BLACK_RULESET: SideRuleset = {
       decisionPly: 3,
       fromMove: 'Nc6',
       toMove: 'Nf6',
-      note: 'Saves 7 decisions (+0.13 #1 move). Add 3. e5 Nd5, 3. d4 Nxe4!, and 3. Nf3 Nc6.',
+      note: 'Saves 7 decisions (+0.13 #1 move). Covers 3. e5 Nd5, 3. d4 Nxe4!, and 3. Nf3 Nxe4!.',
     },
     {
       id: 'b-sync-alapin-bc4-e6',
@@ -1703,7 +1745,8 @@ const BLACK_RULESET: SideRuleset = {
       decisionPly: 13,
       fromMove: 'dxe5',
       toMove: 'e6',
-      note: 'Saves 3 decisions (0 open lines) and makes Bc4 → …e6 8-for-8.',
+      note: 'Old 7. Bc4 dxe5 branch was pruned cleanly (line now stops at 6…d6); keep 7…e6 if 7. Bc4 comes up.',
+      optional: true,
     },
     {
       id: 'b-sync-gap-2e5',
@@ -1964,7 +2007,7 @@ export function matchRulesForPosition(ruleset: SideRuleset, moves: readonly stri
       }
     }
 
-    // Early …c5 with d5 empty (before Bg2) -> d5
+    // Early …c5 with d5 empty (before Bg2): push d5, or support with c4 first if …e6 guards d5 without c4
     if (
       moves.length >= 2 &&
       moves.length <= 8 &&
@@ -1975,17 +2018,20 @@ export function matchRulesForPosition(ruleset: SideRuleset, moves: readonly stri
       !isPiece('g1', 'k', 'w')
     ) {
       const found = findRule(ruleset, 'trig-early-c5');
-      const rec = legalSan(game, 'd5');
+      const needsC4Support = isPiece('e6', 'p', 'b') && !isPiece('c4', 'p', 'w');
+      const rec = legalSan(game, needsC4Support ? 'c4' : 'd5');
       if (found && rec) {
         add({
           ...found,
           recommendedMove: rec,
-          reason: 'Early …c5 with d5 empty (before Bg2) → push d5, then c4.',
+          reason: needsC4Support
+            ? '…e6 guards d5 and c4 isn’t played yet → support d5 with c4 first so you can recapture cxd5.'
+            : 'Early …c5 with d5 empty (before Bg2) → push d5, then c4.',
         });
       }
     }
 
-    // c8 bishop vacated early (b7 pawn still home, c8 empty, before castling)
+    // c8 bishop vacated early (b7 pawn still home, c8 empty, before castling or Ne5 kick)
     if (
       moves.length >= 4 &&
       moves.length <= 10 &&
@@ -1994,7 +2040,8 @@ export function matchRulesForPosition(ruleset: SideRuleset, moves: readonly stri
       isPiece('c4', 'p', 'w') &&
       isPiece('d4', 'p', 'w') &&
       isPiece('d1', 'q', 'w') &&
-      !isPiece('g1', 'k', 'w')
+      !isPiece('g1', 'k', 'w') &&
+      !isPiece('e5', 'n', 'w')
     ) {
       if (isPiece('g4', 'b', 'b') && isPiece('f3', 'n', 'w')) {
         const found = findRule(ruleset, 'trig-bg4');
@@ -2016,6 +2063,45 @@ export function matchRulesForPosition(ruleset: SideRuleset, moves: readonly stri
             reason:
               'Black’s c8 bishop vacated leaving b7 undefended → hit b7 immediately with Qb3.',
           });
+        }
+      }
+    }
+
+    // …dxc4 split: before g3 -> go QGA with e3 (or 4. d5! bouncing Nc6); after g3 -> stay Catalan (Bg2 / Qc2)
+    if (moves.at(-1) === 'dxc4' && isPiece('c4', 'p', 'b') && isPiece('d4', 'p', 'w')) {
+      const found = findRule(ruleset, 'spec-qga');
+      if (found) {
+        if (!isPiece('g3', 'p', 'w') && isPiece('e2', 'p', 'w')) {
+          const bounceNc6 =
+            isPiece('c6', 'n', 'b') &&
+            isPiece('f3', 'n', 'w') &&
+            !isPiece('e6', 'p', 'b') &&
+            !isPiece('f6', 'n', 'b') &&
+            legalSan(game, 'd5');
+          const rec = bounceNc6 || legalSan(game, 'e3');
+          if (rec) {
+            add({
+              ...found,
+              recommendedMove: rec,
+              avoidMove: bounceNc6 ? undefined : legalSan(game, 'g3'),
+              reason: bounceNc6
+                ? '…dxc4 with Nc6 out, Nf3 covering e5, and d5 unguarded → bounce Nc6 with d5!.'
+                : '…dxc4 before g3 is played → enter QGA with e3 (reclaim with Bxc4, punish …b5 with a4!).',
+            });
+          }
+        } else if (isPiece('g3', 'p', 'w')) {
+          const rec = isPiece('f1', 'b', 'w')
+            ? legalSan(game, 'Bg2')
+            : isPiece('d1', 'q', 'w')
+              ? legalSan(game, 'Qc2')
+              : undefined;
+          if (rec) {
+            add({
+              ...found,
+              recommendedMove: rec,
+              reason: '…dxc4 after g3 is already played → stay Catalan (Bg2 → O-O → Qc2).',
+            });
+          }
         }
       }
     }
@@ -2129,7 +2215,7 @@ export function matchRulesForPosition(ruleset: SideRuleset, moves: readonly stri
       }
     }
 
-    // White just played Bc4 -> …e6 (unless …g6 already played and Bf8 still home -> …Bg7 first)
+    // White just played Bc4 -> …e6 (unless …g6 already played -> …Bg7 first, or Dragon with Bg7+Nf6 -> …O-O)
     if (lastWhite === 'Bc4' && moves.length <= 15 && isPiece('c4', 'b', 'w')) {
       const found = findRule(ruleset, 'b-trig-bc4');
       if (found) {
@@ -2141,6 +2227,20 @@ export function matchRulesForPosition(ruleset: SideRuleset, moves: readonly stri
               recommendedMove: rec,
               avoidMove: legalSan(game, 'e6'),
               reason: 'Bc4 appeared after …g6 → finish …Bg7 first before considering …e6.',
+            });
+          }
+        } else if (
+          isPiece('g6', 'p', 'b') &&
+          isPiece('g7', 'b', 'b') &&
+          isPiece('f6', 'n', 'b') &&
+          isPiece('e8', 'k', 'b')
+        ) {
+          const rec = legalSan(game, 'O-O');
+          if (rec) {
+            add({
+              ...found,
+              recommendedMove: rec,
+              reason: 'Open Sicilian Dragon (…Bg7 + …Nf6 out) vs Bc4 → castle …O-O.',
             });
           }
         } else if (isPiece('e7', 'p', 'b')) {
@@ -2188,15 +2288,28 @@ export function matchRulesForPosition(ruleset: SideRuleset, moves: readonly stri
     if (lastWhite === 'e5' && isPiece('e5', 'p', 'w') && isPiece('f6', 'n', 'b')) {
       const found = findRule(ruleset, 'b-trig-e5-kick');
       if (found) {
-        if (isPiece('c3', 'p', 'w')) {
-          const rec = legalSan(game, 'Nd5');
-          if (rec) {
-            add({
-              ...found,
-              recommendedMove: rec,
-              reason: 'Alapin e5 kick (c3 blocks Nc3) → jump safely into the …Nd5 outpost.',
-            });
-          }
+        if (isPiece('d6', 'p', 'b') && legalSan(game, 'dxe5')) {
+          add({
+            ...found,
+            recommendedMove: 'dxe5',
+            reason: 'Pawn on d6 vs e5 kick → trade off the overextended pawn with …dxe5.',
+          });
+        } else if (
+          (isPiece('c3', 'p', 'w') || isPiece('c6', 'p', 'b')) &&
+          !piece('d5') &&
+          legalSan(game, 'Nd5')
+        ) {
+          add({
+            ...found,
+            recommendedMove: 'Nd5',
+            reason: 'Safe d5 square vs e5 kick → jump into the …Nd5 central outpost.',
+          });
+        } else if (isPiece('d5', 'p', 'b') && !isPiece('c3', 'n', 'w') && legalSan(game, 'Ne4')) {
+          add({
+            ...found,
+            recommendedMove: 'Ne4',
+            reason: 'd5 pawn already established vs e5 kick → hop into …Ne4.',
+          });
         } else if (!isPiece('h3', 'p', 'w')) {
           const rec = legalSan(game, 'Ng4');
           if (rec) {
@@ -2216,6 +2329,8 @@ export function matchRulesForPosition(ruleset: SideRuleset, moves: readonly stri
       playedE6 &&
       moves.length >= 9 &&
       moves.length <= 15 &&
+      lastWhite !== 'f5' &&
+      lastWhite !== 'Nf4' &&
       isPiece('g8', 'n', 'b') &&
       (isPiece('g7', 'b', 'b') || isPiece('d6', 'b', 'b'))
     ) {

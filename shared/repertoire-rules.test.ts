@@ -81,9 +81,15 @@ describe('matchRulesForPosition', () => {
   });
 
   it('detects structural triggers across non-hardcoded move orders', () => {
-    // Early ...c5 with d5 empty via 1...d6 2. Nf3 c5
+    // Early ...c5 with d5 empty: d5 when ...e6 isn't guarding d5 (or c4 is already out), else c4 first
     const earlyC5 = matchRulesForPosition(white, ['d4', 'd6', 'Nf3', 'c5']);
     expect(earlyC5.some(m => m.rule.id === 'trig-early-c5' && m.recommendedMove === 'd5')).toBe(
+      true,
+    );
+    const e6C5 = matchRulesForPosition(white, ['d4', 'e6', 'Nf3', 'c5']);
+    expect(e6C5.some(m => m.rule.id === 'trig-early-c5' && m.recommendedMove === 'c4')).toBe(true);
+    const e6WithC4 = matchRulesForPosition(white, ['d4', 'Nf6', 'Nf3', 'e6', 'c4', 'c5']);
+    expect(e6WithC4.some(m => m.rule.id === 'trig-early-c5' && m.recommendedMove === 'd5')).toBe(
       true,
     );
 
@@ -105,6 +111,25 @@ describe('matchRulesForPosition', () => {
     const checkB4 = matchRulesForPosition(white, ['d4', 'Nf6', 'Nf3', 'e6', 'c4', 'Bb4+']);
     expect(checkB4[0]?.rule.id).toBe('trig-bb4');
     expect(checkB4[0]?.recommendedMove).toBe('Bd2');
+
+    // ...dxc4 QGA vs Catalan split: before g3 -> e3 (or d5 vs Nc6), after g3 -> stay Catalan (Bg2 / Qc2)
+    const dxc4Slav = matchRulesForPosition(white, ['d4', 'd5', 'c4', 'c6', 'Nf3', 'dxc4']);
+    expect(dxc4Slav.some(m => m.rule.id === 'spec-qga' && m.recommendedMove === 'e3')).toBe(true);
+    const dxc4Nc6 = matchRulesForPosition(white, ['d4', 'd5', 'c4', 'Nc6', 'Nf3', 'dxc4']);
+    expect(dxc4Nc6.some(m => m.rule.id === 'spec-qga' && m.recommendedMove === 'd5')).toBe(true);
+    const dxc4AfterG3 = matchRulesForPosition(white, [
+      'd4',
+      'd5',
+      'c4',
+      'e6',
+      'Nf3',
+      'Nf6',
+      'g3',
+      'dxc4',
+    ]);
+    expect(dxc4AfterG3.some(m => m.rule.id === 'spec-qga' && m.recommendedMove === 'Bg2')).toBe(
+      true,
+    );
   });
 
   it('splits the core fianchetto correctly on whether Black played ...d5', () => {
@@ -158,21 +183,41 @@ describe('matchRulesForPosition', () => {
     expect(matchRulesForPosition(black, ['e4', 'c5', 'f4'])[0]?.recommendedMove).toBe('Nc6');
     expect(matchRulesForPosition(black, ['e4', 'c5', 'e5'])[0]?.recommendedMove).toBe('Nc6');
 
-    // Alapin 2. c3 Nf6 3. d4? -> free pawn Nxe4! (not cxd4)
+    // Alapin 2. c3 Nf6 3. d4? and 3. Nf3? -> free pawn Nxe4!
     const freePawn = matchRulesForPosition(black, ['e4', 'c5', 'c3', 'Nf6', 'd4']);
     expect(freePawn[0]?.recommendedMove).toBe('Nxe4');
     expect(freePawn[0]?.avoidMove).toBe('cxd4');
+    const freePawnNf3 = matchRulesForPosition(black, ['e4', 'c5', 'c3', 'Nf6', 'Nf3']);
+    expect(freePawnNf3[0]?.recommendedMove).toBe('Nxe4');
 
     // Delayed Alapin 2. Nf3 Nc6 3. c3 Nf6 4. d4 -> cxd4! (not Nxe4??)
     const delayedD4 = matchRulesForPosition(black, ['e4', 'c5', 'Nf3', 'Nc6', 'c3', 'Nf6', 'd4']);
     expect(delayedD4[0]?.recommendedMove).toBe('cxd4');
     expect(delayedD4[0]?.avoidMove).toBe('Nxe4');
 
-    // Bc4 -> ...e6 normally, but ...Bg7 first if ...g6 is already played (novel move order)
+    // Bc4 -> ...e6 normally, ...Bg7 first after ...g6, and ...O-O in Open Sicilian Dragon
     const bc4Novel = matchRulesForPosition(black, ['e4', 'c5', 'Nc3', 'Nc6', 'Bc4']);
     expect(bc4Novel.some(m => m.rule.id === 'b-trig-bc4' && m.recommendedMove === 'e6')).toBe(true);
     const bc4AfterG6 = matchRulesForPosition(black, ['e4', 'c5', 'Nc3', 'Nc6', 'Nf3', 'g6', 'Bc4']);
     expect(bc4AfterG6.some(m => m.rule.id === 'b-trig-bc4' && m.recommendedMove === 'Bg7')).toBe(
+      true,
+    );
+    const bc4Dragon = matchRulesForPosition(black, [
+      'e4',
+      'c5',
+      'Nf3',
+      'Nc6',
+      'd4',
+      'cxd4',
+      'Nxd4',
+      'g6',
+      'Nc3',
+      'Bg7',
+      'Be3',
+      'Nf6',
+      'Bc4',
+    ]);
+    expect(bc4Dragon.some(m => m.rule.id === 'b-trig-bc4' && m.recommendedMove === 'O-O')).toBe(
       true,
     );
 
