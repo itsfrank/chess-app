@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -133,4 +133,59 @@ it('has no opponent during replay', async () => {
   const response = await post('/api/opponent', {});
   expect(response.status).toBe(409);
   expect(await response.json()).toEqual({ message: expect.stringContaining('unavailable') });
+});
+
+it('enforces frkgg forward-auth, allowed origins, /healthz, and static frontend in production mode', async () => {
+  const staticDir = mkdtempSync(join(tmpdir(), 'chess-dist-'));
+  writeFileSync(join(staticDir, 'index.html'), '<!doctype html><title>Chess</title>');
+  const prod = createApp({
+    lifetime: { tokens: 0, cost: 0 },
+    auth: { required: true },
+    allowedOrigins: new Set(['https://chess.frk.gg']),
+    allowLoopbackOrigin: false,
+    staticDir,
+  });
+  await new Promise<void>(resolve => prod.listen(0, '127.0.0.1', resolve));
+  const prodUrl = `http://127.0.0.1:${(prod.address() as AddressInfo).port}`;
+  try {
+    // Healthcheck works without X-Auth-* headers
+    const health = await fetch(`${prodUrl}/healthz`);
+    expect(health.status).toBe(200);
+    expect(await health.json()).toEqual({ ok: true });
+
+    // Missing forward-auth headers are rejected with 401
+    expect((await fetch(`${prodUrl}/api/me`)).status).toBe(401);
+    expect((await fetch(`${prodUrl}/`)).status).toBe(401);
+
+    // Valid forward-auth headers work for both /api/me and static frontend
+    const authHeaders = {
+      'X-Auth-Id': '42',
+      'X-Auth-User': 'itsfrank',
+      'X-Auth-Email': 'frank@frk.gg',
+      'X-Auth-Role': 'owner',
+    };
+    const me = await fetch(`${prodUrl}/api/me`, {
+      headers: { ...authHeaders, Origin: 'https://chess.frk.gg' },
+    });
+    expect(me.status).toBe(200);
+    expect(await me.json()).toEqual({
+      id: '42',
+      user: 'itsfrank',
+      email: 'frank@frk.gg',
+      role: 'owner',
+    });
+
+    const page = await fetch(`${prodUrl}/`, { headers: authHeaders });
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain('<title>Chess</title>');
+
+    // Loopback origin is rejected when allowLoopbackOrigin is false
+    const badOrigin = await fetch(`${prodUrl}/api/me`, {
+      headers: { ...authHeaders, Origin: 'http://localhost:5173' },
+    });
+    expect(badOrigin.status).toBe(403);
+  } finally {
+    prod.close();
+    rmSync(staticDir, { recursive: true, force: true });
+  }
 });

@@ -1,9 +1,12 @@
 import { availableParallelism, homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { parseAllowedOrigins } from './origin.ts';
 
-/** Git-ignored local state: usage totals, recordings, tokens and the Maia3 install. */
-export const DATA_DIR = fileURLToPath(new URL('../.data', import.meta.url));
+/** Persistent state directory: usage totals, recordings, tokens, drills, repertoires, and Maia3. */
+export const DATA_DIR = process.env.DATA_DIR || fileURLToPath(new URL('../.data', import.meta.url));
+export const STATIC_DIR =
+  process.env.STATIC_DIR || fileURLToPath(new URL('../dist', import.meta.url));
 export const SESSIONS_DIR = join(DATA_DIR, 'sessions');
 export const SETTINGS_FILE = join(DATA_DIR, 'settings.json');
 export const USAGE_FILE = join(DATA_DIR, 'usage.json');
@@ -16,7 +19,12 @@ export const GAME_EVAL_CACHE_FILE = join(DATA_DIR, 'game-eval-cache.json');
 export const FREQUENCY_CACHE_FILE = join(DATA_DIR, 'frequency-cache.json');
 export const DRILLS_FILE = join(DATA_DIR, 'drills.json');
 
+export const HOST = process.env.HOST || '127.0.0.1';
 export const PORT = Number(process.env.PORT || 3001);
+export const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+/** Dev-only bypass for running standalone without frkgg Caddy; never honored in production. */
+export const DEV_AUTH_BYPASS = !IS_PRODUCTION && process.env.DEV_AUTH_BYPASS === 'true';
+export const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.ALLOWED_ORIGINS);
 
 /**
  * The provider of the companion's model unless the setting names another as

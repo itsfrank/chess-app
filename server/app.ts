@@ -2,6 +2,7 @@ import { Chess } from 'chess.js';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { ServerEvent, SettingsInfo, Totals } from '../shared/protocol.ts';
 import { AgentSession } from './agent.ts';
+import { resolveAuthUser, type AuthOptions } from './auth.ts';
 import { eventLine, type ChatService } from './chat.ts';
 import { listGames } from './chesscom.ts';
 import { MAX_PGN_CHARS } from './config.ts';
@@ -16,6 +17,7 @@ import type { Replay } from './recording.ts';
 import type { RepertoireService } from './repertoires.ts';
 import { SettingsStore } from './settings.ts';
 import { parseChatRequest } from './snapshot.ts';
+import { serveStatic } from './static.ts';
 import { analyze } from './stockfish.ts';
 
 export type AppOptions = {
@@ -34,17 +36,29 @@ export type AppOptions = {
   settings?: SettingsStore;
   /** Kept in memory only when omitted. */
   agent?: AgentSession;
+  /** Forward-auth settings; defaults to disabled in direct unit tests. */
+  auth?: AuthOptions;
+  /** Extra allowed browser origins (e.g. `https://chess.frk.gg`). */
+  allowedOrigins?: ReadonlySet<string>;
+  /** Whether loopback `http://127.0.0.1|localhost` origins are accepted. */
+  allowLoopbackOrigin?: boolean;
+  /** When set, serves the built frontend (`dist/`) on non-`/api/*` GET/HEAD routes. */
+  staticDir?: string;
 };
 
 const statusOf = (error: unknown, fallback: number) =>
   error instanceof HttpError ? error.status : fallback;
 
-/** The local HTTP API: usage totals, position analysis, opponent moves, and the streaming chat endpoint. */
+/** The HTTP API (and optional built frontend): usage, analysis, opponent, chat, drills, repertoires, and agent board. */
 export function createApp(options: AppOptions): Server {
   const { lifetime, chat, replay, opponent, repertoires, gameReview, profile } = options;
   const settings = options.settings ?? new SettingsStore();
   const drills = options.drills ?? new DrillStore();
   const agent = options.agent ?? new AgentSession();
+  const auth: AuthOptions = options.auth ?? { required: false };
+  const allowedOrigins = options.allowedOrigins;
+  const allowLoopbackOrigin = options.allowLoopbackOrigin ?? true;
+  const staticDir = options.staticDir;
   const usage = (res: ServerResponse) =>
     sendJson(res, 200, { lifetime: replay?.initialLifetime ?? lifetime });
 
@@ -250,10 +264,30 @@ export function createApp(options: AppOptions): Server {
   };
 
   return createServer((req, res) => {
-    const route = `${req.method} ${req.url}`;
-    if (!isAllowedOrigin(req.headers.origin)) {
-      sendError(res, 403, 'Request origin is not allowed. Open the app from its local address.');
-    } else if (route === 'GET /api/usage') usage(res);
+    const url = req.url ?? '/';
+    const route = `${req.method} ${url}`;
+    if (route === 'GET /healthz' || route === 'HEAD /healthz') {
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (!isAllowedOrigin(req.headers.origin, allowedOrigins, allowLoopbackOrigin)) {
+      sendError(res, 403, 'Request origin is not allowed.');
+      return;
+    }
+    const authUser = resolveAuthUser(req.headers, auth);
+    if (!authUser) {
+      if (url.startsWith('/api/')) {
+        sendJson(res, 401, { message: 'Authentication required' });
+      } else {
+        res
+          .writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' })
+          .end('Authentication required');
+      }
+      return;
+    }
+
+    if (route === 'GET /api/me') sendJson(res, 200, authUser);
+    else if (route === 'GET /api/usage') usage(res);
     else if (route === 'GET /api/settings' || route === 'PUT /api/settings')
       void appSettings(req, res);
     else if (route === 'POST /api/analysis') void analysis(req, res);
@@ -263,9 +297,10 @@ export function createApp(options: AppOptions): Server {
     else if (/^GET \/api\/chesscom\/games(\?|$)/.test(route)) void games(req, res);
     else if (/^GET \/api\/profile(\?|$)/.test(route)) void playerProfile(req, res);
     else if (route === 'POST /api/games/review') void review(req, res);
-    else if (/^\/api\/repertoires(\/|$)/.test(req.url ?? '')) void repertoire(req, res);
-    else if (/^\/api\/drills(\/|$|\?)/.test(req.url ?? '')) void drillRoutes(req, res);
-    else if (/^\/api\/agent(\/|$|\?)/.test(req.url ?? '')) agentRoutes(req, res);
+    else if (/^\/api\/repertoires(\/|$)/.test(url)) void repertoire(req, res);
+    else if (/^\/api\/drills(\/|$|\?)/.test(url)) void drillRoutes(req, res);
+    else if (/^\/api\/agent(\/|$|\?)/.test(url)) agentRoutes(req, res);
+    else if (staticDir && serveStatic(req, res, staticDir)) return;
     else res.writeHead(404).end();
   });
 }

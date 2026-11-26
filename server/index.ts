@@ -1,8 +1,21 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { AgentSession } from './agent.ts';
 import { createApp } from './app.ts';
 import { ChatService } from './chat.ts';
-import { CLAUDE_BRIDGE, DRILLS_FILE, PORT, SETTINGS_FILE, splitModel } from './config.ts';
+import {
+  ALLOWED_ORIGINS,
+  CLAUDE_BRIDGE,
+  DEV_AUTH_BYPASS,
+  DRILLS_FILE,
+  HOST,
+  IS_PRODUCTION,
+  PORT,
+  SETTINGS_FILE,
+  STATIC_DIR,
+  splitModel,
+} from './config.ts';
 import { DrillStore } from './drills.ts';
 import { GameReviewService } from './game-review.ts';
 import { MaiaOpponent } from './opponent.ts';
@@ -11,6 +24,15 @@ import { Replay } from './recording.ts';
 import { RepertoireService } from './repertoires.ts';
 import { SettingsStore } from './settings.ts';
 import { loadTotals } from './usage.ts';
+
+if (IS_PRODUCTION && process.env.DEV_AUTH_BYPASS === 'true') {
+  console.warn('Ignoring DEV_AUTH_BYPASS=true in production; X-Auth-* headers remain required.');
+}
+if (IS_PRODUCTION && ALLOWED_ORIGINS.size === 0) {
+  console.warn(
+    'ALLOWED_ORIGINS is empty in production; browser requests with an Origin header will be rejected.',
+  );
+}
 
 /** Model, engines and conversations for live use; a replay server needs none of them. */
 async function liveServices(gameReview: GameReviewService, profile: ProfileService) {
@@ -46,6 +68,7 @@ const services = replayLog
   : await liveServices(gameReview, profile);
 /** Repertoire analysis uses only Stockfish and Lichess, so it also works beside a replay. */
 const repertoires = new RepertoireService({ depth: () => settings.current.repertoireDepth });
+const staticDir = existsSync(join(STATIC_DIR, 'index.html')) ? STATIC_DIR : undefined;
 const server = createApp({
   ...services,
   repertoires,
@@ -54,10 +77,22 @@ const server = createApp({
   drills,
   settings,
   agent,
+  auth: { required: !DEV_AUTH_BYPASS },
+  allowedOrigins: ALLOWED_ORIGINS,
+  allowLoopbackOrigin: !IS_PRODUCTION && (DEV_AUTH_BYPASS || ALLOWED_ORIGINS.size === 0),
+  staticDir,
 });
+// Keep idle sockets open longer than Node's 5s default to avoid Caddy reverse-proxy 502 races.
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Chess API: http://127.0.0.1:${PORT}${replayLog ? ' (offline replay)' : ''}`);
+server.listen(PORT, HOST, () => {
+  const modes = [
+    replayLog ? 'offline replay' : null,
+    staticDir ? 'static' : null,
+    DEV_AUTH_BYPASS ? 'dev-auth-bypass' : 'forward-auth',
+  ].filter(Boolean);
+  console.log(`Chess server: http://${HOST}:${PORT} (${modes.join(', ')})`);
 });
 
 const shutdown = () => {

@@ -1,0 +1,13 @@
+node_modules
+dist
+.data
+.git
+.github
+.env
+.env.*
+docs
+evals
+scripts
+*.md
+**/*.test.ts
+**/*.test.tsx

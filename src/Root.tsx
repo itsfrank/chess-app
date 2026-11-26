@@ -1,7 +1,7 @@
 import { Activity, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isDrillDue } from '../shared/drills';
 import type { DrillCard, PlayerColor } from '../shared/protocol';
-import { drills as drillsApi } from './api';
+import { drills as drillsApi, onSessionExpired } from './api';
 import { App } from './App';
 import { AgentScreen } from './components/Agent';
 import { DrillsScreen } from './components/Drills';
@@ -34,11 +34,14 @@ export function Root() {
     return MODES.find(([name]) => name === stored)?.[0] ?? 'board';
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [dueDrills, setDueDrills] = useState(0);
   const [drillsRefresh, setDrillsRefresh] = useState(0);
   const [sparSeed, setSparSeed] = useState<SparRequest | null>(null);
   const [rulesSeed, setRulesSeed] = useState<{ side: PlayerColor; token: number } | null>(null);
   const sparCounter = useRef(0);
+
+  useEffect(() => onSessionExpired(() => setSessionExpired(true)), []);
 
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
   const openSettings = useCallback(() => setSettingsOpen(true), []);
@@ -117,6 +120,14 @@ export function Root() {
   // The hidden screen keeps its state (the game, the conversation) but not its key handlers.
   return (
     <SettingsContext value={settings}>
+      {sessionExpired && (
+        <div className="session-expired-banner" role="alert">
+          <span>Session expired — reload to sign in again.</span>
+          <button type="button" onClick={() => window.location.reload()}>
+            Reload
+          </button>
+        </div>
+      )}
       <Activity mode={mode === 'board' ? 'visible' : 'hidden'}>
         <App key={sparSeed?.id ?? 0} modeSwitch={modeSwitch} spar={sparSeed} />
       </Activity>

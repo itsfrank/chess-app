@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ChatRequest, ServerEvent } from '../shared/protocol';
-import { requestOpponentMove, streamChat } from './api';
+import { onSessionExpired, requestOpponentMove, streamChat } from './api';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -50,4 +50,24 @@ it('surfaces the server’s message for failed requests in any body format', asy
   );
   const opponentRequest = { fen: 'fen', moves: [], playerColor: 'white' as const, elo: 1500 };
   await expect(requestOpponentMove(opponentRequest, signal)).rejects.toThrow(/^It is your turn$/);
+});
+
+it('notifies session-expired listeners on HTTP 401 responses', async () => {
+  const expired = vi.fn();
+  const unsubscribe = onSessionExpired(expired);
+  try {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(Response.json({ message: 'Authentication required' }, { status: 401 })),
+    );
+    const opponentRequest = { fen: 'fen', moves: [], playerColor: 'white' as const, elo: 1500 };
+    await expect(requestOpponentMove(opponentRequest, signal)).rejects.toThrow(
+      /^Authentication required$/,
+    );
+    expect(expired).toHaveBeenCalledTimes(1);
+  } finally {
+    unsubscribe();
+  }
 });

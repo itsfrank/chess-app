@@ -18,8 +18,21 @@ import type {
   Totals,
 } from '../shared/protocol';
 
+const sessionExpiredListeners = new Set<() => void>();
+
+/** Subscribes to HTTP 401 responses (e.g. when a frkgg gateway session expires mid-game). */
+export function onSessionExpired(listener: () => void): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => {
+    sessionExpiredListeners.delete(listener);
+  };
+}
+
 /** The server's error message for a failed response, whatever shape the body has. */
 async function failure(response: Response): Promise<Error> {
+  if (response.status === 401) {
+    for (const listener of sessionExpiredListeners) listener();
+  }
   const body = (await response.text()).trim();
   try {
     return new Error(JSON.parse(body).message || body);

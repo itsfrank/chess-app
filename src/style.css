@@ -1887,3 +1887,33 @@ button.finding-eval {
   color: var(--ink);
   background: #ffffff0a;
 }
+.session-expired-banner {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  background: #231c14;
+  border: 1px solid var(--warning);
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 13px;
+  box-shadow: 0 8px 24px #00000080;
+}
+.session-expired-banner button {
+  padding: 4px 10px;
+  border: 1px solid var(--warning);
+  border-radius: 4px;
+  background: #e0b0701f;
+  color: var(--warning);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.session-expired-banner button:hover {
+  background: #e0b07033;
+}

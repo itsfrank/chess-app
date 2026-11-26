@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "server": "tsx server/index.ts",
-    "replay": "tsx server/replay.ts",
+    "server": "DEV_AUTH_BYPASS=true tsx server/index.ts",
+    "start": "NODE_ENV=production node --import tsx server/index.ts",
+    "replay": "DEV_AUTH_BYPASS=true tsx server/replay.ts",
     "eval": "tsx evals/run.ts",
     "lab": "tsx evals/lab.ts",
     "shot": "node scripts/board-shot.ts",
@@ -28,6 +29,7 @@
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
     "remark-parse": "^11.0.0",
+    "tsx": "^4.23.15",
     "unified": "^11.0.5"
   },
   "devDependencies": {
@@ -40,7 +42,6 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.14.0",
     "prettier": "^3.10.1",
-    "tsx": "^4.23.15",
     "typescript": "^5.9.0",
     "typescript-eslint": "^8.73.0",
     "vite": "^8.3.8",

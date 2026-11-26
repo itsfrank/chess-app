@@ -1,0 +1,22 @@
+services:
+  chess:
+    image: ghcr.io/itsfrank/chess-app:latest
+    container_name: chess
+    init: true
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - chess_data:/data
+    labels:
+      - 'com.centurylinklabs.watchtower.enable=true'
+    networks:
+      - frkgg
+
+volumes:
+  chess_data:
+
+networks:
+  frkgg:
+    external: true
