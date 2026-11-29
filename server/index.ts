@@ -10,6 +10,7 @@ import {
   STATIC_DIR,
   USERS_DIR,
 } from './config.ts';
+import { MaiaOpponent } from './opponent.ts';
 import { SessionManager } from './sessions.ts';
 import { UserSettingsStore } from './settings.ts';
 
@@ -27,11 +28,13 @@ const sessions = new SessionManager({
   usersDir: USERS_DIR,
   allowLoopbackWebhooks: !IS_PRODUCTION,
 });
+const opponent = new MaiaOpponent();
 const staticDir = existsSync(join(STATIC_DIR, 'index.html')) ? STATIC_DIR : undefined;
 
 const server = createApp({
   settings,
   sessions,
+  opponent,
   auth: { required: !DEV_AUTH_BYPASS },
   allowedOrigins: ALLOWED_ORIGINS,
   allowLoopbackOrigin: !IS_PRODUCTION && (DEV_AUTH_BYPASS || ALLOWED_ORIGINS.size === 0),
@@ -52,6 +55,7 @@ server.listen(PORT, HOST, () => {
 });
 
 const shutdown = () => {
+  opponent.close();
   sessions.dispose();
   server.close();
   server.closeAllConnections();

@@ -33,7 +33,29 @@ function barScoreText(score: Evaluation): string {
   return pawns >= 10 ? String(Math.round(pawns)) : pawns.toFixed(1);
 }
 
-export function EvalBar({ score, flipped }: { score: Evaluation | undefined; flipped: boolean }) {
+export function EvalBar({
+  score,
+  flipped,
+  masked = false,
+}: {
+  score: Evaluation | undefined;
+  flipped: boolean;
+  masked?: boolean;
+}) {
+  if (masked) {
+    return (
+      <div
+        className="eval-bar is-masked"
+        role="img"
+        aria-label="Evaluation hidden (Fog of War)"
+        title="Evaluation hidden (Fog of War)"
+      >
+        <span className="eval-bar-fog" aria-hidden="true">
+          ?
+        </span>
+      </div>
+    );
+  }
   const description = score ? `White evaluation: ${scoreText(score)}` : 'Evaluation unavailable';
   const whiteAhead = score
     ? score.type === 'mate'
@@ -66,6 +88,7 @@ export function AnalysisPanel({
   fen,
   engineEnabled,
   explorerRatings,
+  fogReason,
   onToggleEngine,
   onChangeExplorerRatings,
   onOpenSettings,
@@ -76,6 +99,7 @@ export function AnalysisPanel({
   fen: string;
   engineEnabled: boolean;
   explorerRatings: readonly number[];
+  fogReason?: string | null;
   onToggleEngine: (enabled: boolean) => void;
   onChangeExplorerRatings: (ratings: number[]) => void;
   onOpenSettings: () => void;
@@ -132,6 +156,17 @@ export function AnalysisPanel({
     tab === 'explorer' &&
     (explorer.errorCode === 'LICHESS_TOKEN_REQUIRED' ||
       explorer.errorCode === 'LICHESS_TOKEN_INVALID');
+
+  if (fogReason) {
+    return (
+      <section className="analysis-panel is-collapsed is-fog" aria-label="Position analysis hidden">
+        <div className="analysis-fog-bar">
+          <Icon name="eyeOff" size={14} />
+          <span>{fogReason}</span>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section

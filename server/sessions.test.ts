@@ -570,4 +570,133 @@ describe('SessionManager', () => {
       activeLine: null,
     });
   });
+
+  it('supports multi-step Fog-of-War quizzes with hints, tailored feedback, auto-replies, and reveal/dismiss', () => {
+    const manager = new SessionManager();
+    const s = manager.create('u1');
+    // Benko 6. Nxb5 Qa5+ after White blunders 8. e4??
+    const s2 = manager.setState(
+      'u1',
+      s.id,
+      {
+        expectedVersion: s.version,
+        orientation: 'black',
+        moves: [
+          'd4',
+          'Nf6',
+          'c4',
+          'c5',
+          'd5',
+          'b5',
+          'cxb5',
+          'a6',
+          'Nc3',
+          'axb5',
+          'Nxb5',
+          'Qa5+',
+          'Nc3',
+          'd6',
+          'e4',
+        ],
+        quiz: {
+          prompt: 'White just blundered 8. e4?? — punish the pin on c3!',
+          solution: ['Nxe4', 'Bd2', 'Nxd2', 'Qxd2'],
+          alternatives: [
+            { san: 'g6', verdict: 'wrong', feedback: 'Too slow — lets White unpin with 9. Bd2.' },
+          ],
+          hints: ['Look at the c3 knight on the e1-a5 diagonal.'],
+          solutionNote: '8...Nxe4! wins a clean pawn because Nc3 is pinned to Ke1.',
+        },
+      },
+      'agent',
+    );
+    expect(s2.quiz).toMatchObject({
+      status: 'active',
+      side: 'black',
+      fogOfWar: true,
+      step: 0,
+      solutionMoves: ['Nxe4', 'Bd2', 'Nxd2', 'Qxd2'],
+    });
+
+    // Request a hint
+    const s3 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s2.version, action: 'hint' },
+      'user',
+    );
+    expect(s3.quiz?.hintsRevealed).toBe(1);
+
+    // Wrong pre-listed move returns tailored feedback and stays on step 0
+    const s4 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s3.version, action: 'attempt', san: 'g6' },
+      'user',
+    );
+    expect(s4.quiz?.step).toBe(0);
+    expect(s4.quiz?.attempts[0]).toMatchObject({
+      san: 'g6',
+      verdict: 'wrong',
+      feedback: 'Too slow — lets White unpin with 9. Bd2.',
+    });
+
+    // Unexpected legal move is recorded without advancing
+    const s5 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s4.version, action: 'attempt', san: 'e6' },
+      'user',
+    );
+    expect(s5.quiz?.step).toBe(0);
+    expect(s5.quiz?.attempts[1]).toMatchObject({ san: 'e6', verdict: 'unexpected' });
+
+    // Correct first move plays Nxe4 + opponent auto-reply Bd2 and advances to step 1
+    const s6 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s5.version, action: 'attempt', san: 'Nxe4' },
+      'user',
+    );
+    expect(s6.quiz?.step).toBe(1);
+    expect(s6.quiz?.status).toBe('active');
+    expect(s6.quiz?.playedMoves).toEqual(['Nxe4', 'Bd2']);
+
+    // Correct second move solves the quiz (preserving fogOfWar config for Try Again)
+    const s7 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s6.version, action: 'attempt', san: 'Nxd2' },
+      'user',
+    );
+    expect(s7.quiz?.status).toBe('solved');
+    expect(s7.quiz?.fogOfWar).toBe(true);
+    expect(s7.quiz?.playedMoves).toEqual(['Nxe4', 'Bd2', 'Nxd2', 'Qxd2']);
+
+    // Resetting restores active status, Fog of War, and clears hints/attempts
+    const s7Reset = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s7.version, action: 'reset' },
+      'user',
+    );
+    expect(s7Reset.quiz).toMatchObject({
+      status: 'active',
+      fogOfWar: true,
+      step: 0,
+      hintsRevealed: 0,
+      playedMoves: [],
+      attempts: [],
+    });
+
+    // Dismiss clears quiz cleanly without touching mainline moves
+    const s8 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s7Reset.version, action: 'dismiss' },
+      'user',
+    );
+    expect(s8.quiz).toBeNull();
+    expect(s8.moves).toHaveLength(15);
+  });
 });

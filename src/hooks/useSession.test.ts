@@ -50,6 +50,7 @@ function makeState(overrides: Partial<SessionState> = {}): SessionState {
     activeLine: null,
     anchor: { startFen: STANDARD_START_FEN, moves: [], ply: 0 },
     userMoves: ['e4', 'e5'],
+    quiz: null,
     clients: 1,
     updatedAt: '2026-01-01T00:00:02Z',
     ...overrides,
@@ -61,7 +62,24 @@ const roundTrip = (state: SessionState): SessionState => JSON.parse(JSON.stringi
 
 describe('shareStructure', () => {
   it('keeps unchanged replies, lines and moves from the previous snapshot', () => {
-    const prev = makeState();
+    const prev = makeState({
+      quiz: {
+        id: 'q1',
+        baseFen: STANDARD_START_FEN,
+        baseLabel: 'Start',
+        side: 'white',
+        prompt: 'Find e4',
+        fogOfWar: true,
+        hints: ['Center pawn'],
+        hintsRevealed: 0,
+        steps: [{ fen: STANDARD_START_FEN, answers: [{ san: 'e4', verdict: 'correct' }] }],
+        step: 0,
+        playedMoves: [],
+        solutionMoves: ['e4'],
+        attempts: [],
+        status: 'active',
+      },
+    });
     const next = shareStructure(prev, { ...roundTrip(prev), version: 2, ply: 1 });
     expect(next.ply).toBe(1);
     expect(next.version).toBe(2);
@@ -69,6 +87,7 @@ describe('shareStructure', () => {
     expect(next.lines).toBe(prev.lines);
     expect(next.moves).toBe(prev.moves);
     expect(next.annotations).toBe(prev.annotations);
+    expect(next.quiz).toBe(prev.quiz);
   });
 
   it('replaces only the items that changed', () => {

@@ -239,7 +239,10 @@ describe('createApp (production forward-auth mode)', () => {
       '/api/sessions/:id/navigate',
       '/api/sessions/:id/events',
       '/api/sessions/:id/message',
+      '/api/sessions/:id/quiz',
       '/api/sessions/:id/webhook',
+      '/api/opponent/status',
+      '/api/opponent/move',
     ]) {
       expect(text).toContain(route);
     }
@@ -326,5 +329,40 @@ describe('createApp (production forward-auth mode)', () => {
       text: 'Walk me through the main plan here.',
       delivery: { status: 'queued' },
     });
+
+    // Opponent status route responds cleanly
+    const oppStatus = await fetch(`${url}/api/opponent/status`, { headers: FRANK_SESSION });
+    expect(oppStatus.status).toBe(200);
+    expect(await oppStatus.json()).toMatchObject({
+      maiaAvailable: expect.any(Boolean),
+      elos: expect.arrayContaining([1000, 1600, 2000]),
+    });
+
+    // Quiz HTTP round-trip: agent publishes quiz, user solves via POST /quiz
+    const quizSetRes = await fetch(`${url}/api/sessions/${s.id}/state`, {
+      method: 'POST',
+      headers: { ...FRANK_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedVersion: msgState.version,
+        quiz: { prompt: 'Open the center.', solution: ['e4'] },
+      }),
+    });
+    expect(quizSetRes.status).toBe(200);
+    const quizState = (await quizSetRes.json()) as SessionState;
+    expect(quizState.quiz?.status).toBe('active');
+
+    const solveRes = await fetch(`${url}/api/sessions/${s.id}/quiz`, {
+      method: 'POST',
+      headers: { ...FRANK_SESSION, Origin: ORIGIN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedVersion: quizState.version,
+        action: 'attempt',
+        from: 'e2',
+        to: 'e4',
+      }),
+    });
+    expect(solveRes.status).toBe(200);
+    const solvedState = (await solveRes.json()) as SessionState;
+    expect(solvedState.quiz?.status).toBe('solved');
   });
 });

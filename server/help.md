@@ -101,6 +101,7 @@ Fields:
 - `annotationScope`: `"mine"` (default — replaces only `annotations.agent`, preserving `annotations.user`) or `"all"` (replaces agent marks and clears user marks)
 - `lines`: array of `{ id?, label, note?, color?, from?: "current" | "start", moves: string[] }`
 - `activeLine`: `{ id, step? } | null`
+- `quiz`: `{ prompt, solution?: string[], alternatives?: [{ san, verdict?: "correct"|"good"|"wrong", feedback?, reply? }], steps?: [{ answers: [...] }], hints?: string[], solutionNote?: string, fogOfWar?: boolean, fen?: string } | null`. Starts an interactive Fog-of-War quiz challenge (hides eval bar, move badges, eval chart, and engine/explorer while active). Pass `solution` as alternating moves `[userMove1, oppReply1, userMove2, ...]` or pass explicit `steps`; pass `null` to clear.
 
 ```bash
 curl -sS -X POST "$CHESS_BASE/api/sessions/$SESSION_ID/state" \
@@ -157,7 +158,7 @@ Query params:
 - `since`: opaque cursor `<gen>:<seq>` (from `state.cursor` or previous `nextCursor`)
 - `wait`: milliseconds to wait (default `0`, max `45000`; use `curl -m 55`; max 4 concurrent waits per account, `429 WAIT_LIMIT_REACHED` if exceeded; browser SSE streams capped at 6 per account)
 - `actor`: `"user" | "agent" | "any"` (default `"any"`)
-- `types`: comma-separated subset of `move,undo,reset,state,navigate,annotation,message`
+- `types`: comma-separated subset of `move,undo,reset,state,navigate,annotation,message,quiz`
 
 Returns `{ timedOut, cursorReset, cursor, nextCursor, events, state }`.
 
@@ -176,6 +177,23 @@ Records a message (normally sent by the user from the board composer) along with
 - `expectedVersion` (**required**)
 - `text`: non-empty string (max 2000 chars)
 - `citations` (optional): up to 5 quoted text excerpts highlighted by the user from the sidebar notes (each max 500 chars), included on `SessionMessage.citations` and in the outbound webhook payload under `message.citations`
+
+### `POST /api/sessions/:id/quiz`
+
+Grades a user's move attempt or manages the active Fog-of-War quiz (`expectedVersion` required):
+
+- `{ "expectedVersion": N, "action": "attempt", "san": "Nxe4" }` (or `from`/`to`/`promotion`)
+- `{ "expectedVersion": N, "action": "hint" }` — reveals the next progressive hint
+- `{ "expectedVersion": N, "action": "reveal" }` — reveals the solution and lifts Fog of War
+- `{ "expectedVersion": N, "action": "reset" }` — resets the quiz to step 0
+- `{ "expectedVersion": N, "action": "dismiss" }` — clears the quiz and returns to normal study
+
+### `GET /api/opponent/status` & `POST /api/opponent/move`
+
+Powers **Spar & Coach** against local Maia3-5M (when installed on the server):
+
+- `GET /api/opponent/status` returns `{ maiaAvailable, elos }`.
+- `POST /api/opponent/move` accepts `{ startFen?, moves, fen, playerColor, elo }` and returns `{ move, san, fen, engine: "maia3" }` (`503 MAIA_UNAVAILABLE` when Maia3 is not installed; the browser seamlessly falls back to Lichess + Stockfish).
 
 ### `PUT /api/sessions/:id/webhook` & `DELETE /api/sessions/:id/webhook`
 

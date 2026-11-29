@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import type { MeInfo } from '../shared/protocol.ts';
+import { OPPONENT_ELOS, type MeInfo, type OpponentStatus } from '../shared/protocol.ts';
 import type { SessionActor, SessionState } from '../shared/session.ts';
 import { resolveAuthUser, type AuthOptions, type AuthUser } from './auth.ts';
 import { STREAM_KEEPALIVE_MS, STREAM_MAX_LIFETIME_MS } from './config.ts';
 import { HttpError, readJson, sendHttpError, sendJson } from './http.ts';
+import { MaiaOpponent } from './opponent.ts';
 import { isAllowedOrigin } from './origin.ts';
 import { parseActorFilter, parseEventTypes, parseWaitParam, SessionManager } from './sessions.ts';
 import { UserSettingsStore } from './settings.ts';
@@ -17,6 +18,7 @@ const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 export type AppOptions = {
   settings?: UserSettingsStore;
   sessions?: SessionManager;
+  opponent?: MaiaOpponent;
   /** Forward-auth settings; defaults to dev-bypass in direct unit tests unless specified. */
   auth?: AuthOptions;
   /** Extra allowed browser origins (e.g. `https://chess.frk.gg`). */
@@ -33,6 +35,7 @@ export type AppOptions = {
 export function createApp(options: AppOptions = {}): Server {
   const settings = options.settings ?? new UserSettingsStore();
   const sessions = options.sessions ?? new SessionManager();
+  const opponent = options.opponent ?? new MaiaOpponent();
   const auth: AuthOptions = options.auth ?? { required: false };
   const allowedOrigins = options.allowedOrigins;
   const allowLoopbackOrigin = options.allowLoopbackOrigin ?? true;
@@ -165,6 +168,9 @@ export function createApp(options: AppOptions = {}): Server {
       }
       if (req.method === 'POST' && action === 'message') {
         return sessions.sendMessage(user.id, id, await readJson(req), actor);
+      }
+      if (req.method === 'POST' && action === 'quiz') {
+        return sessions.quizAction(user.id, id, await readJson(req), actor);
       }
       if (req.method === 'PUT' && action === 'webhook') {
         return sessions.setWebhook(user.id, id, await readJson(req));
@@ -305,6 +311,20 @@ export function createApp(options: AppOptions = {}): Server {
       } catch (error) {
         sendHttpError(res, error, 500);
       }
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/opponent/status') {
+      const status: OpponentStatus = {
+        maiaAvailable: opponent.isAvailable(),
+        elos: OPPONENT_ELOS,
+      };
+      sendJson(res, 200, status);
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/opponent/move') {
+      void json(res, async signal => opponent.move(await readJson(req), signal));
       return;
     }
 

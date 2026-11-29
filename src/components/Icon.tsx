@@ -17,7 +17,12 @@ export type IconName =
   | 'pencil'
   | 'chevronDown'
   | 'arrowUp'
-  | 'externalLink';
+  | 'externalLink'
+  | 'swords'
+  | 'pause'
+  | 'play'
+  | 'eyeOff'
+  | 'target';
 
 const paths: Record<IconName, string> = {
   undo: 'M9 5 4 10l5 5M4 10h9a6 6 0 0 1 0 12',
@@ -38,6 +43,14 @@ const paths: Record<IconName, string> = {
   chevronDown: 'm6 9 6 6 6-6',
   arrowUp: 'M12 19V5m-6 6 6-6 6 6',
   externalLink: 'M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6',
+  swords:
+    'M14.5 17.5 3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2M14.5 6.5 18 3h3v3l-3.5 3.5M5 14l4 4M7 17l-3 3M3 19l2 2',
+  pause: 'M10 4H6v16h4V4ZM18 4h-4v16h4V4Z',
+  play: 'M6 4l14 8-14 8V4Z',
+  eyeOff:
+    'M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19M1 1l22 22',
+  target:
+    'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Zm0-6a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0-3a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z',
 };
 
 export function Icon({

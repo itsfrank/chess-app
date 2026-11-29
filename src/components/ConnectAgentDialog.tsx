@@ -43,7 +43,7 @@ export function ConnectAgentDialog({
       `- First, fetch \`GET ${origin}/api/help\` to see the exact endpoints, request schemas, and \`expectedVersion\` concurrency rules, then read \`GET ${origin}/api/sessions/${sessionId}\`.`,
       `- Treat \`userSide\` (matching board \`orientation\`) in the session state as the side I am playing unless I say otherwise.`,
       `- Give fast progressive feedback: before running slow Stockfish/analysis scripts, immediately post a brief preliminary take (\`notes\` + \`agentStatus: "Checking lines…"\`) so I have ideas to inspect while you dig deeper, then follow up with \`appendNotes\` (or updated \`notes\`), verified \`lines\`, and \`agentStatus: null\`. Use \`notesPly\` instead of \`ply\` on follow-ups so you don't yank my board if I'm browsing.`,
-      `- Use \`POST /api/sessions/${sessionId}/state\` to set positions/notes/arrows/highlights/multiple sidebar lines, and \`GET /api/sessions/${sessionId}/events?since=<cursor>&wait=25000&actor=user\` to observe my moves and right-click annotations.`,
+      `- Use \`POST /api/sessions/${sessionId}/state\` to set positions/notes/arrows/highlights/multiple sidebar lines, or pass \`quiz: { prompt, solution, alternatives?, hints?, solutionNote? }\` to test me with a Fog-of-War active-recall puzzle. Use \`GET /api/sessions/${sessionId}/events?since=<cursor>&wait=25000&actor=user\` to observe my moves, quiz attempts, and right-click annotations.`,
     ];
 
     if (includeStockfish) {

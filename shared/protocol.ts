@@ -45,6 +45,32 @@ export type Analysis = {
   moves: Candidate[];
 };
 
+export const OPPONENT_ELOS = [1000, 1200, 1400, 1600, 1800, 2000, 2200] as const;
+export type OpponentElo = (typeof OPPONENT_ELOS)[number];
+
+export type OpponentEngineKind = 'maia3' | 'fallback';
+
+export type OpponentStatus = {
+  maiaAvailable: boolean;
+  elos: readonly number[];
+};
+
+export type OpponentMoveRequest = {
+  startFen?: string;
+  /** Canonical SAN or UCI moves played from `startFen` (defaults to standard startpos). */
+  moves: string[];
+  fen: string;
+  playerColor: PlayerColor;
+  elo: number;
+};
+
+export type OpponentMoveResponse = {
+  move: string;
+  san: string;
+  fen: string;
+  engine: OpponentEngineKind;
+};
+
 /** Lichess explorer rating buckets; each runs up to the next bucket. */
 export const RATING_BUCKETS = [0, 1000, 1200, 1400, 1600, 1800, 2000, 2200, 2500] as const;
 export const EXPLORER_SPEEDS = [

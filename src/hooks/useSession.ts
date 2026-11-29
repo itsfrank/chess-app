@@ -98,6 +98,7 @@ export function shareStructure(prev: SessionState | null, next: SessionState): S
     activeLine: reuse(prev.activeLine, next.activeLine),
     anchor: reuse(prev.anchor, next.anchor),
     userMoves: reuse(prev.userMoves, next.userMoves),
+    quiz: reuse(prev.quiz, next.quiz),
   };
 }
 
@@ -186,6 +187,11 @@ export type SessionController = {
       proseLine?: SessionMessageProseLine & { shownFen: string };
     },
   ) => Promise<void>;
+  quizAttempt: (from: Square, to: Square, promotion?: Promotion) => Promise<void>;
+  quizHint: () => Promise<void>;
+  quizReveal: () => Promise<void>;
+  quizReset: () => Promise<void>;
+  quizDismiss: () => Promise<void>;
   retryMessage: (messageId: string) => Promise<void>;
   disconnectWebhook: () => Promise<void>;
 };
@@ -794,6 +800,52 @@ export function useSession(): SessionController {
     [mutate],
   );
 
+  const quizAttempt = useCallback(
+    (from: Square, to: Square, promotion?: Promotion) =>
+      mutate(cur =>
+        sessionsApi.quizAction(cur.id, {
+          expectedVersion: cur.version,
+          action: 'attempt',
+          from,
+          to,
+          ...(promotion ? { promotion } : {}),
+        }),
+      ),
+    [mutate],
+  );
+
+  const quizHint = useCallback(
+    () =>
+      mutate(cur =>
+        sessionsApi.quizAction(cur.id, { expectedVersion: cur.version, action: 'hint' }),
+      ),
+    [mutate],
+  );
+
+  const quizReveal = useCallback(
+    () =>
+      mutate(cur =>
+        sessionsApi.quizAction(cur.id, { expectedVersion: cur.version, action: 'reveal' }),
+      ),
+    [mutate],
+  );
+
+  const quizReset = useCallback(
+    () =>
+      mutate(cur =>
+        sessionsApi.quizAction(cur.id, { expectedVersion: cur.version, action: 'reset' }),
+      ),
+    [mutate],
+  );
+
+  const quizDismiss = useCallback(
+    () =>
+      mutate(cur =>
+        sessionsApi.quizAction(cur.id, { expectedVersion: cur.version, action: 'dismiss' }),
+      ),
+    [mutate],
+  );
+
   const disconnectWebhook = useCallback(
     () => mutate(cur => sessionsApi.deleteWebhook(cur.id)),
     [mutate],
@@ -822,6 +874,11 @@ export function useSession(): SessionController {
     toggleUserHighlight,
     clearUserAnnotations,
     sendMessage,
+    quizAttempt,
+    quizHint,
+    quizReveal,
+    quizReset,
+    quizDismiss,
     retryMessage,
     disconnectWebhook,
   };

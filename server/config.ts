@@ -7,6 +7,7 @@ export const DATA_DIR = process.env.DATA_DIR || fileURLToPath(new URL('../.data'
 export const STATIC_DIR =
   process.env.STATIC_DIR || fileURLToPath(new URL('../dist', import.meta.url));
 export const USERS_DIR = join(DATA_DIR, 'users');
+export const MAIA_DIR = process.env.MAIA_DIR || join(DATA_DIR, 'maia3-spike');
 
 export const HOST = process.env.HOST || '127.0.0.1';
 export const PORT = Number(process.env.PORT || 3001);

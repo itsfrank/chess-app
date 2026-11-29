@@ -97,7 +97,99 @@ export type SessionAnchor = {
 };
 
 export type SessionEventType =
-  'move' | 'undo' | 'reset' | 'state' | 'navigate' | 'annotation' | 'message';
+  'move' | 'undo' | 'reset' | 'state' | 'navigate' | 'annotation' | 'message' | 'quiz';
+
+export type SessionQuizVerdict = 'correct' | 'good' | 'wrong';
+
+export type SessionQuizOption = {
+  /** Canonical SAN move. */
+  san: string;
+  verdict: SessionQuizVerdict;
+  feedback?: string;
+  /** Optional opponent auto-reply (canonical SAN) played immediately after a correct/good move. */
+  reply?: string;
+};
+
+export type SessionQuizStep = {
+  /** Exact FEN at this step before the user plays. */
+  fen: string;
+  answers: SessionQuizOption[];
+};
+
+export type SessionQuizAttempt = {
+  step: number;
+  san: string;
+  verdict: SessionQuizVerdict | 'unexpected';
+  feedback?: string;
+  at: string;
+};
+
+export type SessionQuiz = {
+  id: string;
+  prompt: string;
+  hints: string[];
+  /** Base position FEN where step 0 begins. */
+  baseFen: string;
+  /** Short human-readable label for `baseFen`. */
+  baseLabel: string;
+  /** Side the user is solving for. */
+  side: PlayerColor;
+  steps: SessionQuizStep[];
+  /** Canonical SAN moves played so far in the quiz (user moves + auto-replies) from `baseFen`. */
+  playedMoves: string[];
+  /** Full canonical main solution line (user moves + auto-replies) from `baseFen`. */
+  solutionMoves: string[];
+  /** Current step index (0..steps.length; equals `steps.length` once solved). */
+  step: number;
+  status: 'active' | 'solved' | 'revealed';
+  /** Hides eval bar, eval chart, engine/explorer, and move badges while active (default true). */
+  fogOfWar: boolean;
+  hintsRevealed: number;
+  attempts: SessionQuizAttempt[];
+  solutionNote?: string;
+};
+
+export type SessionQuizInput = {
+  prompt: string;
+  /** Shorthand: alternating SAN moves `[userMove1, oppReply1, userMove2, ...]` from target position. */
+  solution?: string[];
+  /** Optional extra graded candidate moves for step 0 when using `solution` shorthand. */
+  alternatives?: Array<{
+    san: string;
+    verdict?: SessionQuizVerdict;
+    feedback?: string;
+    reply?: string;
+  }>;
+  /** Explicit multi-step answer specification (alternative to `solution` shorthand). */
+  steps?: Array<{
+    answers: Array<{
+      san: string;
+      verdict?: SessionQuizVerdict;
+      feedback?: string;
+      reply?: string;
+    }>;
+  }>;
+  hints?: string[];
+  solutionNote?: string;
+  /** Default true. */
+  fogOfWar?: boolean;
+  /** Optional explicit FEN to anchor the quiz (defaults to resulting `shownFen`). */
+  fen?: string;
+};
+
+export type SessionQuizActionRequest =
+  | {
+      expectedVersion: number;
+      action: 'attempt';
+      san?: string;
+      from?: Square;
+      to?: Square;
+      promotion?: 'q' | 'r' | 'b' | 'n';
+    }
+  | { expectedVersion: number; action: 'hint' }
+  | { expectedVersion: number; action: 'reveal' }
+  | { expectedVersion: number; action: 'reset' }
+  | { expectedVersion: number; action: 'dismiss' };
 
 export type SessionMessageDeliveryStatus = 'queued' | 'sending' | 'delivered' | 'failed';
 
@@ -228,6 +320,17 @@ export type SessionEvent =
       actor: SessionActor;
       type: 'message';
       message: SessionMessage;
+    }
+  | {
+      seq: number;
+      at: string;
+      actor: SessionActor;
+      type: 'quiz';
+      quizId: string;
+      action: 'attempt' | 'hint' | 'reveal' | 'reset' | 'dismiss';
+      san?: string;
+      verdict?: SessionQuizVerdict | 'unexpected';
+      status?: 'active' | 'solved' | 'revealed' | 'dismissed';
     };
 
 export type SessionSummary = {
@@ -285,6 +388,8 @@ export type SessionState = {
   notesFen: string | null;
   /** Structured per-reply coaching entries, each anchored to its own base position (oldest first). */
   noteEntries: SessionNoteEntry[];
+  /** Active or recently solved/revealed Fog-of-War quiz challenge, if any. */
+  quiz: SessionQuiz | null;
   /** Ephemeral live status while an external agent is actively analyzing (auto-expires if not cleared). */
   agentStatus: AgentStatus | null;
   /** Recent user→agent messages sent from the UI (chronological, oldest first). */
@@ -324,6 +429,8 @@ export type SessionStatePatch = {
   notesPly?: number | null;
   /** Explicit target FEN for `notes` / `appendNotes` (e.g. a sidebar or prose variation position). */
   notesFen?: string | null;
+  /** Starts or replaces an interactive Fog-of-War quiz challenge, or pass `null` to clear. */
+  quiz?: SessionQuizInput | null;
   /** Live agent progress indicator: string shorthand, `{ state, message? }`, or `null` to clear. */
   agentStatus?: AgentStatusInput;
   arrows?: SessionArrowInput[];

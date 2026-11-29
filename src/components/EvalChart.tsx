@@ -26,11 +26,13 @@ export function EvalChart({
   points,
   currentPly,
   scanning,
+  fogReason,
   onSelectPly,
 }: {
   points: readonly EvalChartPoint[];
   currentPly: number | null;
   scanning: boolean;
+  fogReason?: string | null;
   onSelectPly: (ply: number) => void;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -53,6 +55,14 @@ export function EvalChart({
   }, []);
 
   if (points.length < 2) return null;
+
+  if (fogReason) {
+    return (
+      <div className="eval-chart is-fog" role="region" aria-label={fogReason}>
+        <span className="eval-chart-fog-label">{fogReason}</span>
+      </div>
+    );
+  }
 
   const maxPly = points.length - 1;
   const xOf = (ply: number) => (maxPly > 0 ? (ply / maxPly) * width : 0);

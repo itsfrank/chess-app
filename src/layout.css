@@ -79,6 +79,7 @@ main.moves-open {
 .player,
 .board-alert,
 .promotion,
+.spar-bar,
 .sideline-bar,
 .board-toolbar,
 .eval-chart {
@@ -1516,4 +1517,171 @@ main.rules-screen {
   padding: 2px 7px;
   white-space: nowrap;
   pointer-events: none;
+}
+
+/* Fog-of-War masked states */
+.eval-bar.is-masked {
+  display: grid;
+  place-items: center;
+}
+.eval-chart.is-fog {
+  display: grid;
+  place-items: center;
+}
+.analysis-fog-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 0 8px;
+}
+
+/* Interactive Quiz Card */
+.quiz-card {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 11px 13px;
+}
+.quiz-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.quiz-card-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.quiz-status-pill,
+.quiz-step-pill,
+.quiz-fog-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+}
+.quiz-offboard-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+}
+.quiz-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 2px 8px;
+}
+.quiz-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.quiz-hint-item {
+  padding: 5px 9px;
+}
+.quiz-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 10px;
+}
+.quiz-outcome {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.quiz-solution-moves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+.quiz-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+/* Spar & Coach controls */
+.spar-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.spar-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  width: min(306px, calc(100vw - 24px));
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 40;
+}
+.spar-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.spar-engine-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+}
+.spar-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.spar-segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.spar-elo-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.spar-popover-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 2px;
+}
+.spar-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 6px;
+  padding: 6px 10px;
+  min-height: 36px;
+}
+.spar-bar-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.spar-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.spar-coach-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
 }

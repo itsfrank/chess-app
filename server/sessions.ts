@@ -36,6 +36,10 @@ import {
   type SessionNoteEntry,
   type SessionPlayers,
   type SessionPositionRef,
+  type SessionQuiz,
+  type SessionQuizOption,
+  type SessionQuizStep,
+  type SessionQuizVerdict,
   type SessionState,
   type SessionSummary,
   type SessionWebhookSummary,
@@ -79,6 +83,7 @@ const VALID_EVENT_TYPES = new Set<SessionEventType>([
   'navigate',
   'annotation',
   'message',
+  'quiz',
 ]);
 
 type PersistedWebhook = {
@@ -108,6 +113,7 @@ type PersistedSession = {
   notesPly?: number | null;
   notesFen?: string | null;
   noteEntries?: SessionNoteEntry[];
+  quiz?: SessionQuiz | null;
   messages?: SessionMessage[];
   webhook?: PersistedWebhook;
   annotations: SessionAnnotations;
@@ -237,6 +243,7 @@ export class SessionManager {
       notesPly: null,
       notesFen: null,
       noteEntries: [],
+      quiz: null,
       messages: [],
       annotations: emptyAnnotations(STANDARD_START_FEN),
       lines: [],
@@ -378,6 +385,31 @@ export class SessionManager {
     const parsedAgentStatus =
       body.agentStatus !== undefined ? parseAgentStatus(body.agentStatus) : undefined;
     const isFullReset = clear || body.fen !== undefined || body.pgn !== undefined;
+
+    let nextQuiz: SessionQuiz | null = clear || isFullReset ? null : cloneQuiz(prev.quiz ?? null);
+    if (body.quiz !== undefined) {
+      if (body.quiz === null) {
+        nextQuiz = null;
+      } else {
+        const defaultQuizLabel = labelForPosition(
+          nextStartFen,
+          nextMoves,
+          nextActiveLine === null ? nextPly : null,
+          shownFen,
+          nextLines,
+          nextActiveLine,
+        );
+        nextQuiz = parseQuizInput(
+          body.quiz,
+          shownFen,
+          defaultQuizLabel,
+          nextStartFen,
+          nextMoves,
+          nextLines,
+          nextActiveLine,
+        );
+      }
+    }
 
     let nextNoteEntries: SessionNoteEntry[] =
       clear || isFullReset ? [] : cloneNoteEntries(prev.noteEntries);
@@ -550,7 +582,7 @@ export class SessionManager {
       nextAgentStatus = parsedAgentStatus;
     } else if (
       actor === 'agent' &&
-      (notesUpdated || body.lines !== undefined) &&
+      (notesUpdated || body.lines !== undefined || body.quiz !== undefined) &&
       body.notesStage !== 'preliminary'
     ) {
       // Publishing final notes/lines implicitly clears any prior working banner.
@@ -713,6 +745,7 @@ export class SessionManager {
       notesPly: nextNotesPly,
       notesFen: nextNotesFen,
       noteEntries: nextNoteEntries,
+      quiz: nextQuiz,
       messages: clear ? [] : cloneMessages(prev.messages),
       annotations: nextAnnotations,
       lines: nextLines,
@@ -734,6 +767,7 @@ export class SessionManager {
       body.notesStage === undefined &&
       body.notesPly === undefined &&
       body.notesFen === undefined &&
+      body.quiz === undefined &&
       body.agentStatus === undefined &&
       body.lines === undefined &&
       body.activeLine === undefined;
@@ -1121,6 +1155,180 @@ export class SessionManager {
     if (shouldDeliver && nextData.webhook) {
       void this.dispatchWebhook(userId, sessionId, live, message, nextData.version, live.seq);
     }
+    return this.snapshot(live, false);
+  }
+
+  /** Grades a move attempt, reveals a hint/solution, resets, or dismisses the active quiz. */
+  quizAction(userId: string, sessionId: string, raw: unknown, actor: SessionActor): SessionState {
+    const live = this.requireOwned(userId, sessionId);
+    const body = asRecord(raw, 'Quiz action payload must be a JSON object');
+    this.assertVersion(live, parseExpectedVersion(body.expectedVersion));
+
+    const prev = live.data;
+    const action = body.action;
+    if (
+      action !== 'attempt' &&
+      action !== 'hint' &&
+      action !== 'reveal' &&
+      action !== 'reset' &&
+      action !== 'dismiss'
+    ) {
+      throw new HttpError(400, 'Unknown quiz action');
+    }
+
+    if (action === 'dismiss') {
+      if (!prev.quiz) return this.snapshot(live, false);
+      const quizId = prev.quiz.id;
+      const nextData: PersistedSession = {
+        ...prev,
+        version: prev.version + 1,
+        quiz: null,
+        updatedAt: new Date().toISOString(),
+      };
+      this.commit(live, nextData, [
+        { actor, type: 'quiz', quizId, action: 'dismiss', status: 'dismissed' },
+      ]);
+      return this.snapshot(live, false);
+    }
+
+    if (!prev.quiz) {
+      throw new HttpError(409, 'No active quiz in this session', 'NO_ACTIVE_QUIZ');
+    }
+
+    const nextQuiz = cloneQuiz(prev.quiz)!;
+    const now = new Date().toISOString();
+
+    if (action === 'hint') {
+      if (nextQuiz.status !== 'active') return this.snapshot(live, false);
+      if (nextQuiz.hintsRevealed < nextQuiz.hints.length) {
+        nextQuiz.hintsRevealed += 1;
+      }
+      const nextData: PersistedSession = {
+        ...prev,
+        version: prev.version + 1,
+        quiz: nextQuiz,
+        updatedAt: now,
+      };
+      this.commit(live, nextData, [
+        { actor, type: 'quiz', quizId: nextQuiz.id, action: 'hint', status: nextQuiz.status },
+      ]);
+      return this.snapshot(live, false);
+    }
+
+    if (action === 'reveal') {
+      nextQuiz.status = 'revealed';
+      nextQuiz.playedMoves = [...nextQuiz.solutionMoves];
+      nextQuiz.step = nextQuiz.steps.length;
+      const nextData: PersistedSession = {
+        ...prev,
+        version: prev.version + 1,
+        quiz: nextQuiz,
+        updatedAt: now,
+      };
+      this.commit(live, nextData, [
+        { actor, type: 'quiz', quizId: nextQuiz.id, action: 'reveal', status: 'revealed' },
+      ]);
+      return this.snapshot(live, false);
+    }
+
+    if (action === 'reset') {
+      nextQuiz.step = 0;
+      nextQuiz.playedMoves = [];
+      nextQuiz.attempts = [];
+      nextQuiz.hintsRevealed = 0;
+      nextQuiz.status = 'active';
+      const nextData: PersistedSession = {
+        ...prev,
+        version: prev.version + 1,
+        quiz: nextQuiz,
+        updatedAt: now,
+      };
+      this.commit(live, nextData, [
+        { actor, type: 'quiz', quizId: nextQuiz.id, action: 'reset', status: 'active' },
+      ]);
+      return this.snapshot(live, false);
+    }
+
+    // action === 'attempt'
+    if (nextQuiz.status !== 'active' || nextQuiz.step >= nextQuiz.steps.length) {
+      throw new HttpError(409, 'Quiz is no longer accepting move attempts', 'QUIZ_NOT_ACTIVE');
+    }
+
+    const currentStep = nextQuiz.steps[nextQuiz.step]!;
+    const game = new Chess(currentStep.fen);
+    let played: Move;
+    if (body.san !== undefined) {
+      if (typeof body.san !== 'string') throw new HttpError(400, 'san must be a string');
+      played = applyMoveToken(game, body.san);
+    } else if (body.from !== undefined || body.to !== undefined) {
+      const from = parseSquare(body.from, 'from');
+      const to = parseSquare(body.to, 'to');
+      const promotion = parsePromotion(body.promotion);
+      try {
+        played = game.move({ from, to, promotion });
+      } catch {
+        throw new HttpError(400, `Illegal move: ${from}${to}${promotion ?? ''}`);
+      }
+    } else {
+      throw new HttpError(400, 'Provide san or from/to');
+    }
+
+    const matched = currentStep.answers.find(option => option.san === played.san);
+    const verdict: SessionQuizVerdict | 'unexpected' = matched?.verdict ?? 'unexpected';
+
+    nextQuiz.attempts.push({
+      step: nextQuiz.step,
+      san: played.san,
+      verdict,
+      ...(matched?.feedback ? { feedback: matched.feedback } : {}),
+      at: now,
+    });
+    if (nextQuiz.attempts.length > 40) {
+      nextQuiz.attempts.splice(0, nextQuiz.attempts.length - 40);
+    }
+
+    if (verdict === 'correct' || verdict === 'good') {
+      nextQuiz.playedMoves.push(played.san);
+      const isMainLineMove =
+        nextQuiz.step < nextQuiz.steps.length &&
+        currentStep.answers.find(a => a.verdict === 'correct')?.san === played.san;
+      if (matched?.reply) {
+        try {
+          const replyMove = applyMoveToken(game, matched.reply);
+          nextQuiz.playedMoves.push(replyMove.san);
+        } catch {
+          // Ignore malformed reply; step still completes safely.
+        }
+      }
+      if (verdict === 'good' && !isMainLineMove && !matched?.reply) {
+        nextQuiz.step = nextQuiz.steps.length;
+        nextQuiz.status = 'solved';
+      } else {
+        nextQuiz.step += 1;
+        if (nextQuiz.step >= nextQuiz.steps.length) {
+          nextQuiz.status = 'solved';
+        }
+      }
+    }
+
+    const nextData: PersistedSession = {
+      ...prev,
+      version: prev.version + 1,
+      quiz: nextQuiz,
+      updatedAt: now,
+    };
+
+    this.commit(live, nextData, [
+      {
+        actor,
+        type: 'quiz',
+        quizId: nextQuiz.id,
+        action: 'attempt',
+        san: played.san,
+        verdict,
+        status: nextQuiz.status,
+      },
+    ]);
     return this.snapshot(live, false);
   }
 
@@ -1573,6 +1781,7 @@ export class SessionManager {
       notesPly: data.notesPly ?? null,
       notesFen: data.notesFen ?? null,
       noteEntries: cloneNoteEntries(data.noteEntries),
+      quiz: cloneQuiz(data.quiz ?? null),
       agentStatus: live.agentStatus ? { ...live.agentStatus } : null,
       messages: cloneMessages(data.messages),
       webhook: summarizeWebhook(data.webhook),
@@ -1815,6 +2024,224 @@ function cloneNoteEntry(entry: SessionNoteEntry): SessionNoteEntry {
 
 function cloneNoteEntries(entries?: readonly SessionNoteEntry[]): SessionNoteEntry[] {
   return entries ? entries.map(cloneNoteEntry) : [];
+}
+
+function cloneQuiz(quiz: SessionQuiz | null | undefined): SessionQuiz | null {
+  if (!quiz) return null;
+  return {
+    ...quiz,
+    hints: [...quiz.hints],
+    steps: quiz.steps.map(step => ({
+      fen: step.fen,
+      answers: step.answers.map(answer => ({ ...answer })),
+    })),
+    playedMoves: [...quiz.playedMoves],
+    solutionMoves: [...quiz.solutionMoves],
+    attempts: quiz.attempts.map(attempt => ({ ...attempt })),
+  };
+}
+
+function parseQuizVerdict(value: unknown, fallback: SessionQuizVerdict): SessionQuizVerdict {
+  if (value === undefined) return fallback;
+  if (value === 'correct' || value === 'good' || value === 'wrong') return value;
+  throw new HttpError(400, 'quiz answer verdict must be "correct", "good", or "wrong"');
+}
+
+function parseQuizInput(
+  value: unknown,
+  defaultFen: string,
+  defaultLabel: string,
+  startFen: string,
+  moves: readonly string[],
+  lines: readonly SessionLine[],
+  activeLine: SessionActiveLine | null,
+): SessionQuiz {
+  const entry = asRecord(value, 'quiz must be an object or null');
+  if (typeof entry.prompt !== 'string' || !entry.prompt.trim()) {
+    throw new HttpError(400, 'quiz.prompt must be a non-empty string');
+  }
+  const prompt = entry.prompt.trim().slice(0, 300);
+
+  let fogOfWar = true;
+  if (entry.fogOfWar !== undefined) {
+    if (typeof entry.fogOfWar !== 'boolean') {
+      throw new HttpError(400, 'quiz.fogOfWar must be a boolean');
+    }
+    fogOfWar = entry.fogOfWar;
+  }
+
+  const baseFen = entry.fen !== undefined ? parseFen(entry.fen) : defaultFen;
+  const baseLabel =
+    entry.fen !== undefined && baseFen !== defaultFen
+      ? positionRefForFen(baseFen, startFen, moves, lines, activeLine).label
+      : defaultLabel;
+  const side: PlayerColor = new Chess(baseFen).turn() === 'w' ? 'white' : 'black';
+
+  const hints: string[] = [];
+  if (entry.hints !== undefined) {
+    if (!Array.isArray(entry.hints)) throw new HttpError(400, 'quiz.hints must be an array');
+    for (const item of entry.hints.slice(0, 6)) {
+      if (typeof item !== 'string') throw new HttpError(400, 'Each quiz hint must be a string');
+      const cleaned = item.trim().slice(0, 240);
+      if (cleaned) hints.push(cleaned);
+    }
+  }
+
+  let solutionNote: string | undefined;
+  if (entry.solutionNote !== undefined && entry.solutionNote !== null) {
+    if (typeof entry.solutionNote !== 'string') {
+      throw new HttpError(400, 'quiz.solutionNote must be a string');
+    }
+    const cleaned = entry.solutionNote.trim().slice(0, 600);
+    if (cleaned) solutionNote = cleaned;
+  }
+
+  const steps: SessionQuizStep[] = [];
+  const solutionMoves: string[] = [];
+
+  if (entry.steps !== undefined) {
+    if (!Array.isArray(entry.steps) || entry.steps.length === 0 || entry.steps.length > 6) {
+      throw new HttpError(400, 'quiz.steps must be an array of 1 to 6 steps');
+    }
+    const game = new Chess(baseFen);
+    for (let idx = 0; idx < entry.steps.length; idx++) {
+      const stepObj = asRecord(entry.steps[idx], `quiz.steps[${idx}] must be an object`);
+      if (!Array.isArray(stepObj.answers) || stepObj.answers.length === 0) {
+        throw new HttpError(400, `quiz.steps[${idx}].answers must be a non-empty array`);
+      }
+      const stepFen = game.fen();
+      const answers: SessionQuizOption[] = [];
+      const seen = new Set<string>();
+      for (const rawOpt of stepObj.answers.slice(0, 12)) {
+        const opt = asRecord(rawOpt, 'Each quiz answer must be an object');
+        if (typeof opt.san !== 'string' || !opt.san.trim()) {
+          throw new HttpError(400, 'Each quiz answer must specify san');
+        }
+        const probe = new Chess(stepFen);
+        const move = applyMoveToken(probe, opt.san);
+        if (seen.has(move.san)) continue;
+        seen.add(move.san);
+        const verdict = parseQuizVerdict(opt.verdict, 'correct');
+        const feedback =
+          typeof opt.feedback === 'string' && opt.feedback.trim()
+            ? opt.feedback.trim().slice(0, 260)
+            : undefined;
+        let reply: string | undefined;
+        if (opt.reply !== undefined && opt.reply !== null && opt.reply !== '') {
+          if (typeof opt.reply !== 'string') throw new HttpError(400, 'quiz reply must be string');
+          reply = applyMoveToken(probe, opt.reply).san;
+        }
+        answers.push({
+          san: move.san,
+          verdict,
+          ...(feedback ? { feedback } : {}),
+          ...(reply ? { reply } : {}),
+        });
+      }
+      const main =
+        answers.find(a => a.verdict === 'correct') ?? answers.find(a => a.verdict === 'good');
+      if (!main) {
+        throw new HttpError(
+          400,
+          `quiz.steps[${idx}] must include at least one "correct" or "good" answer`,
+        );
+      }
+      steps.push({ fen: stepFen, answers });
+      const appliedMain = applyMoveToken(game, main.san);
+      solutionMoves.push(appliedMain.san);
+      if (main.reply) {
+        const appliedReply = applyMoveToken(game, main.reply);
+        solutionMoves.push(appliedReply.san);
+      }
+    }
+  } else if (entry.solution !== undefined) {
+    if (
+      !Array.isArray(entry.solution) ||
+      entry.solution.length === 0 ||
+      entry.solution.length > 12
+    ) {
+      throw new HttpError(400, 'quiz.solution must be a non-empty array of up to 12 moves');
+    }
+    const game = new Chess(baseFen);
+    for (let i = 0; i < entry.solution.length; i += 2) {
+      const token = entry.solution[i];
+      if (typeof token !== 'string')
+        throw new HttpError(400, 'Each solution move must be a string');
+      const stepFen = game.fen();
+      const userMove = applyMoveToken(game, token);
+      solutionMoves.push(userMove.san);
+      let replySan: string | undefined;
+      if (i + 1 < entry.solution.length) {
+        const replyToken = entry.solution[i + 1];
+        if (typeof replyToken !== 'string') {
+          throw new HttpError(400, 'Each solution move must be a string');
+        }
+        const replyMove = applyMoveToken(game, replyToken);
+        replySan = replyMove.san;
+        solutionMoves.push(replySan);
+      }
+      const answers: SessionQuizOption[] = [
+        { san: userMove.san, verdict: 'correct', ...(replySan ? { reply: replySan } : {}) },
+      ];
+      if (i === 0 && entry.alternatives !== undefined) {
+        if (!Array.isArray(entry.alternatives)) {
+          throw new HttpError(400, 'quiz.alternatives must be an array');
+        }
+        for (const rawAlt of entry.alternatives.slice(0, 12)) {
+          const alt = asRecord(rawAlt, 'Each quiz alternative must be an object');
+          if (typeof alt.san !== 'string' || !alt.san.trim()) {
+            throw new HttpError(400, 'Each quiz alternative must specify san');
+          }
+          const probe = new Chess(stepFen);
+          const altMove = applyMoveToken(probe, alt.san);
+          const feedback =
+            typeof alt.feedback === 'string' && alt.feedback.trim()
+              ? alt.feedback.trim().slice(0, 260)
+              : undefined;
+          if (altMove.san === userMove.san) {
+            if (feedback) answers[0]!.feedback = feedback;
+            continue;
+          }
+          if (answers.some(a => a.san === altMove.san)) continue;
+          const verdict = parseQuizVerdict(alt.verdict, 'wrong');
+          let reply: string | undefined;
+          if (alt.reply !== undefined && alt.reply !== null && alt.reply !== '') {
+            if (typeof alt.reply !== 'string') {
+              throw new HttpError(400, 'quiz alternative reply must be a string');
+            }
+            reply = applyMoveToken(probe, alt.reply).san;
+          }
+          answers.push({
+            san: altMove.san,
+            verdict,
+            ...(feedback ? { feedback } : {}),
+            ...(reply ? { reply } : {}),
+          });
+        }
+      }
+      steps.push({ fen: stepFen, answers });
+    }
+  } else {
+    throw new HttpError(400, 'quiz must include either solution or steps');
+  }
+
+  return {
+    id: `quiz-${randomBytes(6).toString('hex')}`,
+    prompt,
+    hints,
+    baseFen,
+    baseLabel,
+    side,
+    steps,
+    playedMoves: [],
+    solutionMoves,
+    step: 0,
+    status: 'active',
+    fogOfWar,
+    hintsRevealed: 0,
+    attempts: [],
+    ...(solutionNote ? { solutionNote } : {}),
+  };
 }
 
 function stripLeadingDivider(markdown: string): string {

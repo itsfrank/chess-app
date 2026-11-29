@@ -1,8 +1,15 @@
-import type { MeInfo, UserSettings } from '../shared/protocol';
+import type {
+  MeInfo,
+  OpponentMoveRequest,
+  OpponentMoveResponse,
+  OpponentStatus,
+  UserSettings,
+} from '../shared/protocol';
 import type {
   SessionMessageRequest,
   SessionMoveRequest,
   SessionNavigateRequest,
+  SessionQuizActionRequest,
   SessionState,
   SessionStatePatch,
   SessionSummary,
@@ -60,6 +67,16 @@ export const fetchMe = () => requestJson<MeInfo>('/api/me');
 
 export const fetchSettings = () => requestJson<UserSettings>('/api/settings');
 
+export const fetchOpponentStatus = () => requestJson<OpponentStatus>('/api/opponent/status');
+
+export const requestOpponentMove = (body: OpponentMoveRequest, signal?: AbortSignal) =>
+  requestJson<OpponentMoveResponse>('/api/opponent/move', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+
 export const saveSettings = (changes: Partial<UserSettings>) =>
   requestJson<UserSettings>('/api/settings', {
     method: 'PUT',
@@ -101,6 +118,12 @@ export const sessionsApi = {
     }),
   sendMessage: (id: string, body: SessionMessageRequest) =>
     requestJson<SessionState>(`/api/sessions/${encodeURIComponent(id)}/message`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  quizAction: (id: string, body: SessionQuizActionRequest) =>
+    requestJson<SessionState>(`/api/sessions/${encodeURIComponent(id)}/quiz`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

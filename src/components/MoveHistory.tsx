@@ -4,7 +4,7 @@ import { Icon } from './Icon';
 const EDITABLE = 'input, textarea, select, [contenteditable="true"]';
 
 /** `ply` is the number of half-moves shown; equal to `moves.length` at the live position. */
-type Props = { moves: string[]; ply: number; onSelect: (ply: number) => void };
+type Props = { moves: readonly string[]; ply: number; onSelect: (ply: number) => void };
 
 /** Steps through the game so far with buttons or the Left/Right keys. */
 export function HistoryNavigation({
