@@ -3,6 +3,7 @@
 FROM node:22-bookworm-slim AS builder
 WORKDIR /app
 COPY package.json package-lock.json ./
+COPY scripts/sync-stockfish.mjs ./scripts/sync-stockfish.mjs
 RUN npm ci
 COPY index.html tsconfig.json tsconfig.server.json vite.config.ts ./
 COPY public ./public
@@ -13,13 +14,9 @@ RUN npm run build
 FROM node:22-bookworm-slim AS prod-deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev --ignore-scripts
 
 FROM node:22-bookworm-slim AS runtime
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends stockfish ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /app
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
@@ -34,8 +31,6 @@ ENV NODE_ENV=production \
   PORT=4001 \
   DATA_DIR=/data \
   STATIC_DIR=/app/dist \
-  STOCKFISH_PATH=/usr/games/stockfish \
-  PI_CODING_AGENT_DIR=/data/pi-agent \
   ALLOWED_ORIGINS=https://chess.frk.gg
 
 USER node

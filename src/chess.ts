@@ -2,6 +2,49 @@ import { Chess, type Square } from 'chess.js';
 import type { PlayerColor } from '../shared/protocol';
 
 export type Promotion = 'q' | 'r' | 'b' | 'n';
+export type CapturablePiece = 'p' | 'n' | 'b' | 'r' | 'q';
+export type CapturedSide = { pieces: CapturablePiece[]; advantage: number };
+
+const CAPTURE_ORDER: readonly CapturablePiece[] = ['p', 'n', 'b', 'r', 'q'];
+const START_COUNTS: Record<CapturablePiece, number> = { p: 8, n: 2, b: 2, r: 2, q: 1 };
+const PIECE_VALUES: Record<CapturablePiece, number> = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+
+/**
+ * Pieces missing from each opponent's starting set (ordered pawn → queen) plus
+ * net material advantage on the board for each side.
+ */
+export function capturedMaterial(game: Chess): { white: CapturedSide; black: CapturedSide } {
+  const onBoard = {
+    w: { p: 0, n: 0, b: 0, r: 0, q: 0 },
+    b: { p: 0, n: 0, b: 0, r: 0, q: 0 },
+  };
+  let whitePoints = 0;
+  let blackPoints = 0;
+
+  for (const row of game.board()) {
+    for (const piece of row) {
+      if (!piece || piece.type === 'k') continue;
+      onBoard[piece.color][piece.type] += 1;
+      if (piece.color === 'w') whitePoints += PIECE_VALUES[piece.type];
+      else blackPoints += PIECE_VALUES[piece.type];
+    }
+  }
+
+  const missing = (color: 'w' | 'b'): CapturablePiece[] => {
+    const out: CapturablePiece[] = [];
+    for (const type of CAPTURE_ORDER) {
+      const count = Math.max(0, START_COUNTS[type] - onBoard[color][type]);
+      for (let i = 0; i < count; i++) out.push(type);
+    }
+    return out;
+  };
+
+  const diff = whitePoints - blackPoints;
+  return {
+    white: { pieces: missing('b'), advantage: Math.max(0, diff) },
+    black: { pieces: missing('w'), advantage: Math.max(0, -diff) },
+  };
+}
 
 /** The position reached by playing `moves` (SAN) from the starting position. */
 export function replay(moves: readonly string[]): Chess {

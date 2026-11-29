@@ -1,36 +1,24 @@
 import { useEffect, useState } from 'react';
-import { EFFORTS, SETTING_LIMITS, type Settings } from '../../shared/protocol';
-import { useSettings } from '../settings';
+import { ENGINE_DEPTH_LIMITS, type UserSettings } from '../../shared/protocol';
+import { STOCKFISH_LICENSE_URL, STOCKFISH_SOURCE_URL } from '../engine';
+import { validateLichessToken } from '../lichess';
+import { useAppContext } from '../settings';
+import { ExplorerRatingPicker, formatRatingRange } from './ExplorerRatingPicker';
 
-type NumberSetting = keyof typeof SETTING_LIMITS;
-const NUMBERS: { name: NumberSetting; label: string; unit: string; help: string }[] = [
-  {
-    name: 'gameReviewDepth',
-    label: 'Game review',
-    unit: 'depth',
-    help: 'The pass over every position of a game you review. Each step deeper roughly doubles the wait.',
-  },
-  {
-    name: 'repertoireDepth',
-    label: 'Repertoire',
-    unit: 'depth',
-    help: 'Every repertoire position and proposal.',
-  },
-  {
-    name: 'analysisSeconds',
-    label: 'Position on the board',
-    unit: 'seconds',
-    help: 'How long the engine thinks for the analysis panel and each of the companion’s checks.',
-  },
-];
+const LICHESS_TOKEN_CREATE_URL =
+  'https://lichess.org/account/oauth/token/create?description=chess.frk.gg';
+const FRKGG_NEW_KEY_URL = 'https://frk.gg/?newKey=chess&label=chess-agent';
 
-/** The app-wide settings as a dialog over the page. Nothing changes until Save. */
+/** Per-user settings dialog (chess.com username, synced read-only Lichess PAT, browser engine depth). */
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
-  const { settings, models, save } = useSettings();
-  const [draft, setDraft] = useState<Settings>(settings);
+  const { settings, save } = useAppContext();
+  const [draft, setDraft] = useState<UserSettings>(settings);
   const [error, setError] = useState('');
+  const [verifyNote, setVerifyNote] = useState('');
+  const [verifying, setVerifying] = useState(false);
   const [saving, setSaving] = useState(false);
-  const set = (changes: Partial<Settings>) => setDraft({ ...draft, ...changes });
+
+  const set = (changes: Partial<UserSettings>) => setDraft(prev => ({ ...prev, ...changes }));
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -40,22 +28,31 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  // The saved model stays selectable even when it is missing from the list.
-  const choices = models.some(model => model.id === draft.model)
-    ? models
-    : [{ id: draft.model, name: draft.model }, ...models];
-  const depthChanged =
-    draft.gameReviewDepth !== settings.gameReviewDepth ||
-    draft.repertoireDepth !== settings.repertoireDepth;
+  const verifyToken = async () => {
+    setVerifying(true);
+    setError('');
+    setVerifyNote('');
+    try {
+      const user = await validateLichessToken(draft.lichessToken);
+      setVerifyNote(`Verified as ${user}.`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Token verification failed.');
+    } finally {
+      setVerifying(false);
+    }
+  };
 
   const submit = async () => {
     setSaving(true);
     setError('');
     try {
+      if (draft.lichessToken.trim() && draft.lichessToken.trim() !== settings.lichessToken) {
+        await validateLichessToken(draft.lichessToken);
+      }
       await save(draft);
       onClose();
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not save the settings');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not save settings.');
       setSaving(false);
     }
   };
@@ -68,7 +65,6 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         aria-modal="true"
         aria-label="Settings"
         onPointerDown={event => event.stopPropagation()}
-        // Typing here must not reach the page's shortcuts or the chat's type-anywhere.
         onKeyDown={event => {
           event.stopPropagation();
           if (event.key === 'Escape') onClose();
@@ -92,59 +88,107 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             autoFocus
             onChange={event => set({ chesscomUsername: event.target.value })}
           />
-          <small>Whose games My games lists and repertoires are compared with.</small>
+          <small>Used by Load → Chess.com to list your recent games directly in the browser.</small>
         </label>
 
         <div className="setup-field">
-          <span className="label">Companion</span>
+          <span className="label">Lichess Opening Explorer token</span>
           <div className="settings-row">
-            <select
-              aria-label="Companion model"
-              value={draft.model}
-              onChange={event => set({ model: event.target.value })}
+            <input
+              type="password"
+              value={draft.lichessToken}
+              maxLength={200}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="lip_…"
+              aria-label="Lichess personal access token"
+              onChange={event => {
+                setVerifyNote('');
+                set({ lichessToken: event.target.value });
+              }}
+            />
+            <button
+              type="button"
+              disabled={!draft.lichessToken.trim() || verifying}
+              onClick={() => void verifyToken()}
             >
-              {choices.map(model => (
-                <option key={model.id} value={model.id}>
-                  {model.name}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Reasoning effort"
-              value={draft.effort}
-              onChange={event => set({ effort: event.target.value as Settings['effort'] })}
-            >
-              {EFFORTS.map(effort => (
-                <option key={effort} value={effort}>
-                  {effort} effort
-                </option>
-              ))}
-            </select>
+              {verifying ? 'Checking…' : 'Verify'}
+            </button>
           </div>
-          <small>Applies to conversations started after saving.</small>
+          <small>
+            Synced to your account across devices so your browser can query Lichess directly (never
+            exposed to agent API keys).{' '}
+            <a href={LICHESS_TOKEN_CREATE_URL} target="_blank" rel="noreferrer">
+              Create a token on Lichess
+            </a>{' '}
+            and <strong>leave all permission scopes unchecked</strong> (read-only) so exposure risk
+            is minimal.
+          </small>
+          {verifyNote && <small className="settings-ok">{verifyNote}</small>}
         </div>
 
         <fieldset className="setup-field">
-          <legend className="label">Stockfish</legend>
-          {NUMBERS.map(({ name, label, unit, help }) => (
-            <label key={name} className="settings-number" title={help}>
-              <span>{label}</span>
-              <input
-                type="number"
-                {...SETTING_LIMITS[name]}
-                value={draft[name]}
-                required
-                onChange={event => set({ [name]: event.target.valueAsNumber })}
-              />
-              <span className="label">{unit}</span>
-            </label>
-          ))}
+          <legend className="label">
+            Lichess Explorer Elo range ({formatRatingRange(draft.explorerRatings)})
+          </legend>
+          <ExplorerRatingPicker
+            ratings={draft.explorerRatings}
+            onChange={explorerRatings => set({ explorerRatings })}
+          />
           <small>
-            {depthChanged
-              ? 'Positions are searched again at the new depth; results at the old depth are kept.'
-              : 'Deeper is more reliable and slower.'}
+            Each Lichess rating bucket includes games up to the next bucket (e.g. 1400–2000 selects
+            1400, 1600, and 1800).
           </small>
         </fieldset>
+
+        <fieldset className="setup-field">
+          <legend className="label">Browser Stockfish (WASM)</legend>
+          <label className="switch-label">
+            <input
+              type="checkbox"
+              className="switch"
+              checked={draft.engineEnabled}
+              onChange={event => set({ engineEnabled: event.target.checked })}
+            />
+            Enable local browser analysis
+          </label>
+          <label className="settings-number">
+            <span>Target depth</span>
+            <input
+              type="number"
+              min={ENGINE_DEPTH_LIMITS.min}
+              max={ENGINE_DEPTH_LIMITS.max}
+              step={1}
+              value={draft.engineDepth}
+              required
+              onChange={event => set({ engineDepth: event.target.valueAsNumber })}
+            />
+            <span className="label">plies</span>
+          </label>
+          <small>
+            Runs locally in a Web Worker using{' '}
+            <a href={STOCKFISH_SOURCE_URL} target="_blank" rel="noreferrer">
+              Stockfish 19 WASM
+            </a>{' '}
+            (
+            <a href={STOCKFISH_LICENSE_URL} target="_blank" rel="noreferrer">
+              GPL-3.0
+            </a>
+            ).
+          </small>
+        </fieldset>
+
+        <div className="setup-field">
+          <span className="label">Agent API keys</span>
+          <small>
+            Manage per-account <code>chess</code> API keys on{' '}
+            <a href={FRKGG_NEW_KEY_URL} target="_blank" rel="noreferrer">
+              frk.gg
+            </a>
+            . Keys grant access to your board sessions only (never your Lichess token or session
+            deletion).
+          </small>
+        </div>
 
         {error && (
           <p className="settings-error" role="alert">

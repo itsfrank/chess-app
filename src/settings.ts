@@ -1,56 +1,46 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { DEFAULT_SETTINGS, type Settings, type SettingsInfo } from '../shared/protocol';
-import { fetchSettings, saveSettings } from './api';
+import { DEFAULT_USER_SETTINGS, type MeInfo, type UserSettings } from '../shared/protocol';
+import { fetchMe, fetchSettings, saveSettings } from './api';
 
-/** Where the chess.com username lived before the backend kept the settings. */
-const LEGACY_USERNAME_KEY = 'chess-app.chesscom-username';
-
-export type SettingsState = {
-  settings: Settings;
-  models: SettingsInfo['models'];
-  /** Saves some settings; rejects with the backend's message when one is invalid. */
-  save: (changes: Partial<Settings>) => Promise<void>;
-  /** Opens the settings dialog. */
-  open: () => void;
+export type AppContextValue = {
+  me: MeInfo | null;
+  settings: UserSettings;
+  save: (changes: Partial<UserSettings>) => Promise<UserSettings>;
+  openSettings: () => void;
 };
 
-export const SettingsContext = createContext<SettingsState>({
-  settings: DEFAULT_SETTINGS,
-  models: [],
-  save: async () => {},
-  open: () => {},
+export const AppContext = createContext<AppContextValue>({
+  me: null,
+  settings: DEFAULT_USER_SETTINGS,
+  save: async () => DEFAULT_USER_SETTINGS,
+  openSettings: () => {},
 });
-export const useSettings = () => useContext(SettingsContext);
 
-/**
- * Loads the settings once for the whole app. `state` is null until they have
- * arrived; if the backend cannot be reached the defaults stand in.
- */
-export function useSettingsLoader(): Omit<SettingsState, 'open'> | null {
-  const [info, setInfo] = useState<SettingsInfo | null>(null);
+export const useAppContext = () => useContext(AppContext);
+
+/** Loads caller identity (`/api/me`) and per-user settings (`/api/settings`) once on startup. */
+export function useAppLoader(): Omit<AppContextValue, 'openSettings'> | null {
+  const [state, setState] = useState<{ me: MeInfo | null; settings: UserSettings } | null>(null);
 
   useEffect(() => {
-    let current = true;
+    let active = true;
     void (async () => {
-      let loaded: SettingsInfo = { settings: DEFAULT_SETTINGS, models: [] };
-      try {
-        loaded = await fetchSettings();
-        const remembered = localStorage.getItem(LEGACY_USERNAME_KEY);
-        if (!loaded.settings.chesscomUsername && remembered)
-          loaded = await saveSettings({ chesscomUsername: remembered });
-        localStorage.removeItem(LEGACY_USERNAME_KEY);
-      } catch {
-        // Every screen still works on the defaults; saving will report the problem.
-      }
-      if (current) setInfo(loaded);
+      const [me, settings] = await Promise.all([
+        fetchMe().catch(() => null),
+        fetchSettings().catch(() => DEFAULT_USER_SETTINGS),
+      ]);
+      if (active) setState({ me, settings });
     })();
     return () => {
-      current = false;
+      active = false;
     };
   }, []);
 
-  const save = useCallback(async (changes: Partial<Settings>) => {
-    setInfo(await saveSettings(changes));
+  const save = useCallback(async (changes: Partial<UserSettings>) => {
+    const updated = await saveSettings(changes);
+    setState(prev => (prev ? { ...prev, settings: updated } : { me: null, settings: updated }));
+    return updated;
   }, []);
-  return info && { ...info, save };
+
+  return state && { ...state, save };
 }

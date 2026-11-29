@@ -47,7 +47,7 @@ function sendFile(
 
 /**
  * Serves the built Vite frontend from `staticDir`, with path-traversal protection
- * and SPA fallback to `index.html` for extensionless non-asset routes.
+ * and SPA fallback to `index.html` for extensionless routes (including `/s/:id`).
  */
 export function serveStatic(req: IncomingMessage, res: ServerResponse, staticDir: string): boolean {
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
@@ -71,7 +71,7 @@ export function serveStatic(req: IncomingMessage, res: ServerResponse, staticDir
   if (existsSync(candidate) && statSync(candidate).isFile()) {
     const cacheControl = pathname.startsWith('/assets/')
       ? 'public, max-age=31536000, immutable'
-      : pathname.startsWith('/fonts/')
+      : pathname.startsWith('/fonts/') || pathname.startsWith('/engine/')
         ? 'public, max-age=86400'
         : 'no-cache';
     sendFile(req, res, candidate, cacheControl);
@@ -79,7 +79,7 @@ export function serveStatic(req: IncomingMessage, res: ServerResponse, staticDir
   }
 
   // Missing asset or dotted file should 404 rather than return index.html.
-  if (pathname.startsWith('/assets/') || extname(pathname)) {
+  if (pathname.startsWith('/assets/') || pathname.startsWith('/engine/') || extname(pathname)) {
     return false;
   }
 

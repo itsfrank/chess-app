@@ -1,17 +1,16 @@
 {
   "name": "chess-app",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
+    "postinstall": "node scripts/sync-stockfish.mjs",
+    "dev": "node scripts/dev.mjs",
+    "dev:web": "vite --host 127.0.0.1",
     "server": "DEV_AUTH_BYPASS=true tsx server/index.ts",
     "start": "NODE_ENV=production node --import tsx server/index.ts",
-    "replay": "DEV_AUTH_BYPASS=true tsx server/replay.ts",
-    "eval": "tsx evals/run.ts",
-    "lab": "tsx evals/lab.ts",
     "shot": "node scripts/board-shot.ts",
-    "build": "vite build",
+    "build": "node scripts/sync-stockfish.mjs && vite build",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json",
     "lint": "eslint .",
     "format": "prettier --write .",
@@ -20,21 +19,17 @@
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test"
   },
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "^1.5.2",
-    "@sinclair/typebox": "^0.34.52",
     "chess.js": "^1.4.0",
     "react": "^19.0.0",
     "react-chessboard": "^5.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "remark-parse": "^11.0.0",
-    "tsx": "^4.23.15",
-    "unified": "^11.0.5"
+    "stockfish": "19.0.1",
+    "tsx": "^4.23.15"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/mdast": "^4.0.4",
     "@types/node": "^26.6.6",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

@@ -1,0 +1,1544 @@
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { Chess, type Square } from 'chess.js';
+import type {
+  SessionArrow,
+  SessionHighlight,
+  SessionLine,
+  SessionPositionRef,
+} from '../../shared/session';
+import { STANDARD_START_FEN } from '../../shared/session';
+import { analysisArrows } from '../analysis';
+import { capturedMaterial, gameResult, replayFrom, sanForMove, type Promotion } from '../chess';
+import { useAnalysis } from '../hooks/useAnalysis';
+import { useGameEvalChart } from '../hooks/useGameEvalChart';
+import { useSession } from '../hooks/useSession';
+import {
+  WHITE_PREVIEW_COLOR,
+  type PreviewArrow,
+  type PreviewHighlight,
+  type ProseContextLine,
+  type ProseExploreTarget,
+  type ProsePositionContext,
+} from '../proseMoves';
+import { useAppContext } from '../settings';
+import { AgentComposer, SelectionCiteButton } from './AgentComposer';
+import { AnalysisPanel, EvalBar } from './AnalysisPanel';
+import { Board, type SquareBadge, type SquareHighlight } from './Board';
+import { CapturedPieces } from './CapturedPieces';
+import { ConnectAgentDialog } from './ConnectAgentDialog';
+import { ConversationThread } from './ConversationThread';
+import { EvalChart } from './EvalChart';
+import { Icon } from './Icon';
+import { LoadDialog } from './LoadDialog';
+import { HistoryNavigation } from './MoveHistory';
+import { NotesMarkdown, type MentionPreview } from './NotesMarkdown';
+
+const NO_CANDIDATES: SessionArrow[] = [];
+const NO_PREVIEW_ARROWS: PreviewArrow[] = [];
+const NO_PREVIEW_HIGHLIGHTS: PreviewHighlight[] = [];
+const NO_MOVES: readonly string[] = [];
+
+type ProsePreviewLine = {
+  sessionId: string;
+  anchorVersion: number;
+  baseFen: string;
+  basePly: number;
+  label: string;
+  moves: string[];
+  step: number;
+};
+const SIDEBAR_STORAGE_KEY = 'chess-app.sidebarWidth';
+const MIN_SIDEBAR_WIDTH = 280;
+const MAX_SIDEBAR_WIDTH = 820;
+
+function readSavedSidebarWidth(): number | null {
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= MIN_SIDEBAR_WIDTH && parsed <= MAX_SIDEBAR_WIDTH
+      ? Math.round(parsed)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function clampSidebarWidth(width: number): number {
+  const viewportMax =
+    typeof window !== 'undefined'
+      ? Math.max(MIN_SIDEBAR_WIDTH, window.innerWidth - 380)
+      : MAX_SIDEBAR_WIDTH;
+  return Math.round(Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, viewportMax, width)));
+}
+
+/**
+ * Single-screen interactive chess workspace synchronized with an external coding agent
+ * over `/api/sessions/:id/*`, paired with browser Stockfish WASM and browser-direct Lichess Explorer.
+ */
+export function Workspace() {
+  const { me, settings, save, openSettings } = useAppContext();
+  const session = useSession();
+  const { state, connected, loading, error } = session;
+
+  const [activeArrow, setActiveArrow] = useState<string | null>(null);
+  const [activeHighlight, setActiveHighlight] = useState<string | null>(null);
+  const [hoveredPreview, setHoveredPreview] = useState<{
+    fen: string;
+    preview: MentionPreview;
+  } | null>(null);
+  const [pinnedMention, setPinnedMention] = useState<{
+    id: string;
+    fen: string;
+    preview: MentionPreview;
+  } | null>(null);
+  const [proseLine, setProseLine] = useState<ProsePreviewLine | null>(null);
+  const [optimisticMove, setOptimisticMove] = useState<{
+    sessionId: string;
+    game: Chess;
+  } | null>(null);
+  const pendingMoveCountRef = useRef(0);
+  const [annotateMode, setAnnotateMode] = useState(false);
+  const [newMenuOpen, setNewMenuOpen] = useState(false);
+  const [loadOpen, setLoadOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState<number | null>(readSavedSidebarWidth);
+  const [resizing, setResizing] = useState(false);
+  const [citedState, setCitedState] = useState<{ sessionId: string; quotes: string[] }>({
+    sessionId: '',
+    quotes: [],
+  });
+  const [composerFocusSignal, setComposerFocusSignal] = useState(0);
+  const newMenuRef = useRef<HTMLDivElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const agentBodyRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ startX: number; startWidth: number; latestWidth: number } | null>(null);
+
+  useEffect(() => {
+    if (!newMenuOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!newMenuRef.current?.contains(event.target as Node)) setNewMenuOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNewMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [newMenuOpen]);
+
+  const activeLine = useMemo(
+    () =>
+      state?.activeLine
+        ? (state.lines.find(line => line.id === state.activeLine!.id) ?? null)
+        : null,
+    [state],
+  );
+
+  const activeProseLine =
+    proseLine &&
+    state &&
+    proseLine.sessionId === state.id &&
+    proseLine.anchorVersion === state.version &&
+    state.activeLine === null
+      ? proseLine
+      : null;
+
+  const activeOptimistic =
+    optimisticMove && state && optimisticMove.sessionId === state.id ? optimisticMove : null;
+
+  const shownGame = useMemo(() => {
+    if (activeOptimistic) return activeOptimistic.game;
+    if (!state) return new Chess();
+    try {
+      if (activeLine && state.activeLine) {
+        return replayFrom(activeLine.baseFen, activeLine.moves.slice(0, state.activeLine.step));
+      }
+      if (activeProseLine) {
+        return replayFrom(
+          activeProseLine.baseFen,
+          activeProseLine.moves.slice(0, activeProseLine.step),
+        );
+      }
+      return replayFrom(state.startFen, state.moves.slice(0, state.ply));
+    } catch {
+      return new Chess();
+    }
+  }, [activeOptimistic, state, activeLine, activeProseLine]);
+
+  const shownFen = shownGame.fen();
+  const flipped = state?.orientation === 'black';
+  const result = gameResult(shownGame);
+  const material = useMemo(() => capturedMaterial(shownGame), [shownGame]);
+  const interactive = !!state?.interactive && !result;
+
+  const analysis = useAnalysis(shownFen, settings, state?.id ?? '');
+  const evalChart = useGameEvalChart(
+    state?.startFen ?? STANDARD_START_FEN,
+    state?.moves ?? NO_MOVES,
+    settings.engineEnabled,
+    analysis.engine.data,
+    settings.lichessToken,
+  );
+  const showEvalChart = evalChart.points.length >= 2;
+  const activeChartEval =
+    !activeLine && !activeProseLine && state ? evalChart.points[state.ply]?.evaluation : undefined;
+  const evalBarScore =
+    analysis.engine.data?.evaluation ?? activeChartEval ?? analysis.barEvaluation;
+  const moveBadge = useMemo<SquareBadge | undefined>(() => {
+    if (activeLine || activeProseLine || activeOptimistic || !state || state.ply <= 0) {
+      return undefined;
+    }
+    const review = evalChart.reviews[state.ply - 1];
+    const lastMove = shownGame.history({ verbose: true }).at(-1);
+    if (!review || !lastMove) return undefined;
+    const { quality, best } = review;
+    const title =
+      quality.id === 'book'
+        ? 'Book move'
+        : quality.id === 'great' || quality.id === 'best'
+          ? `${quality.label} move`
+          : best && best !== lastMove.san
+            ? `${quality.label} — best was ${best}`
+            : quality.label;
+    return {
+      square: lastMove.to,
+      glyph: quality.glyph,
+      ...(quality.id === 'book' ? { icon: 'book' as const } : {}),
+      className: `quality-${quality.id}`,
+      title,
+    };
+  }, [activeLine, activeProseLine, activeOptimistic, state, evalChart.reviews, shownGame]);
+  const candidateArrows = analysis.showArrows
+    ? analysisArrows(shownFen, analysis.candidates)
+    : NO_CANDIDATES;
+
+  const activeMentionPreview: MentionPreview | null =
+    hoveredPreview && hoveredPreview.fen === shownFen
+      ? hoveredPreview.preview
+      : pinnedMention && pinnedMention.fen === shownFen
+        ? pinnedMention.preview
+        : null;
+  const previewArrows: readonly PreviewArrow[] = activeMentionPreview?.arrows ?? NO_PREVIEW_ARROWS;
+  const previewHighlights: readonly PreviewHighlight[] =
+    activeMentionPreview?.highlights ?? NO_PREVIEW_HIGHLIGHTS;
+  const activePinnedId = pinnedMention && pinnedMention.fen === shownFen ? pinnedMention.id : null;
+
+  const shownFenRef = useRef(shownFen);
+  const stateRef = useRef(state);
+  useEffect(() => {
+    shownFenRef.current = shownFen;
+    stateRef.current = state;
+  }, [shownFen, state]);
+
+  const handleHoverShownMention = useCallback((preview: MentionPreview | null) => {
+    const curShown = shownFenRef.current;
+    setHoveredPreview(preview ? { fen: curShown, preview } : null);
+  }, []);
+
+  const handleTogglePinShownMention = useCallback((id: string, preview: MentionPreview) => {
+    const curShown = shownFenRef.current;
+    setPinnedMention(prev =>
+      prev && prev.id === id && prev.fen === curShown ? null : { id, fen: curShown, preview },
+    );
+  }, []);
+
+  // Stabilize moves & lines by value so stepping through history never triggers full Markdown/chess re-parses.
+  const startFen = state?.startFen;
+  const movesKey = state ? state.moves.join(' ') : '';
+  const stableMoves = useMemo(() => (movesKey ? movesKey.split(' ') : NO_MOVES), [movesKey]);
+  const linesJson = state?.lines.length
+    ? JSON.stringify(
+        state.lines.map((l): ProseContextLine => ({
+          id: l.id,
+          baseFen: l.baseFen,
+          basePly: l.basePly,
+          moves: l.moves,
+        })),
+      )
+    : '';
+  const stableContextLines = useMemo<readonly ProseContextLine[]>(
+    () => (linesJson ? (JSON.parse(linesJson) as ProseContextLine[]) : []),
+    [linesJson],
+  );
+
+  const selectLine = session.selectLine;
+  const selectPly = session.selectPly;
+  const handleSelectLineStep = useCallback(
+    (lineId: string, step: number) => {
+      setProseLine(null);
+      void selectLine(lineId, step);
+    },
+    [selectLine],
+  );
+
+  const handleJumpToPosition = useCallback(
+    (position: SessionPositionRef) => {
+      const curState = stateRef.current;
+      if (!curState) return;
+      setOptimisticMove(null);
+      setHoveredPreview(null);
+      setPinnedMention(null);
+
+      if (position.activeLine && curState.lines.some(line => line.id === position.activeLine!.id)) {
+        setProseLine(null);
+        void selectLine(position.activeLine.id, position.activeLine.step);
+        return;
+      }
+
+      if (position.proseLine) {
+        if (curState.activeLine) void selectLine(null);
+        const hasBase = !!position.proseLine.baseFen;
+        setProseLine({
+          sessionId: curState.id,
+          anchorVersion: curState.version,
+          baseFen: hasBase ? position.proseLine.baseFen! : position.fen,
+          basePly: position.proseLine.basePly ?? curState.ply,
+          label: position.proseLine.label,
+          moves: hasBase ? [...position.proseLine.moves] : [],
+          step: hasBase ? position.proseLine.step : 0,
+        });
+        return;
+      }
+
+      if (position.ply !== null && position.ply <= curState.moves.length) {
+        try {
+          if (
+            replayFrom(curState.startFen, curState.moves.slice(0, position.ply)).fen() ===
+            position.fen
+          ) {
+            setProseLine(null);
+            void selectPly(position.ply);
+            return;
+          }
+        } catch {
+          // Fall through to scan or FEN preview.
+        }
+      }
+
+      try {
+        const probe = new Chess(curState.startFen);
+        if (probe.fen() === position.fen) {
+          setProseLine(null);
+          void selectPly(0);
+          return;
+        }
+        for (let i = 0; i < curState.moves.length; i++) {
+          probe.move(curState.moves[i]!);
+          if (probe.fen() === position.fen) {
+            setProseLine(null);
+            void selectPly(i + 1);
+            return;
+          }
+        }
+      } catch {
+        // Fall through to local FEN preview.
+      }
+
+      if (curState.activeLine) void selectLine(null);
+      setProseLine({
+        sessionId: curState.id,
+        anchorVersion: curState.version,
+        baseFen: position.fen,
+        basePly: curState.ply,
+        label: position.label,
+        moves: [],
+        step: 0,
+      });
+    },
+    [selectLine, selectPly],
+  );
+
+  const handleJumpAndPreview = useCallback(
+    (position: SessionPositionRef, id: string, preview: MentionPreview) => {
+      handleJumpToPosition(position);
+      setPinnedMention({ id, fen: position.fen, preview });
+    },
+    [handleJumpToPosition],
+  );
+
+  const handleExploreProseLine = useCallback(
+    (label: string, target: ProseExploreTarget) => {
+      const curState = stateRef.current;
+      if (!curState || target.moves.length === 0) return;
+      setHoveredPreview(null);
+      setPinnedMention(null);
+
+      // If this sequence belongs to an existing sidebar line, select that line at the clicked move.
+      if (target.lineId && curState.lines.some(line => line.id === target.lineId)) {
+        setProseLine(null);
+        void selectLine(target.lineId, target.startStep);
+        return;
+      }
+
+      const existing = curState.lines.find(
+        line =>
+          line.baseFen === target.baseFen &&
+          line.moves.length === target.moves.length &&
+          line.moves.every((m, idx) => m === target.moves[idx]),
+      );
+      if (existing) {
+        setProseLine(null);
+        void selectLine(existing.id, target.startStep);
+        return;
+      }
+
+      if (curState.activeLine) {
+        void selectLine(null);
+      }
+
+      setProseLine({
+        sessionId: curState.id,
+        anchorVersion: curState.version,
+        baseFen: target.baseFen,
+        basePly: target.basePly,
+        label,
+        moves: target.moves,
+        step: target.startStep,
+      });
+    },
+    [selectLine],
+  );
+
+  // Render each actor's annotations strictly when that actor's bucket matches `shownFen`.
+  const agentArrows = useMemo(
+    () => (state && state.annotations.agent.fen === shownFen ? state.annotations.agent.arrows : []),
+    [state, shownFen],
+  );
+  const userArrows = useMemo(
+    () => (state && state.annotations.user.fen === shownFen ? state.annotations.user.arrows : []),
+    [state, shownFen],
+  );
+  const agentHighlights = useMemo(
+    () =>
+      state && state.annotations.agent.fen === shownFen ? state.annotations.agent.highlights : [],
+    [state, shownFen],
+  );
+  const userHighlights = useMemo(
+    () =>
+      state && state.annotations.user.fen === shownFen ? state.annotations.user.highlights : [],
+    [state, shownFen],
+  );
+
+  const shownArrows = useMemo(
+    () => [
+      ...agentArrows.map(a => ({ ...a, id: `agent:${a.id}` })),
+      ...userArrows.map(a => ({ ...a, id: `user:${a.id}` })),
+    ],
+    [agentArrows, userArrows],
+  );
+  const shownHighlights: SquareHighlight[] = useMemo(
+    () => [
+      ...agentHighlights.map((h, i) => ({ ...h, id: `agent:${i}:${h.square}` })),
+      ...userHighlights.map((h, i) => ({ ...h, id: `user:${i}:${h.square}` })),
+    ],
+    [agentHighlights, userHighlights],
+  );
+  const hasUserMarks = userArrows.length > 0 || userHighlights.length > 0;
+
+  useEffect(() => {
+    if (!activeLine && !activeProseLine) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (activeProseLine) setProseLine(null);
+      else void session.selectLine(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeLine, activeProseLine, session]);
+
+  const handleMove = (from: Square, to: Square, promotion?: Promotion) => {
+    if (!interactive || !state) return false;
+    const san = sanForMove(shownGame, from, to, promotion);
+    if (!san) return false;
+    const nextGame = new Chess(shownGame.fen());
+    try {
+      nextGame.move({ from, to, promotion });
+    } catch {
+      return false;
+    }
+    setActiveArrow(null);
+    setActiveHighlight(null);
+    setHoveredPreview(null);
+    setPinnedMention(null);
+    pendingMoveCountRef.current += 1;
+    setOptimisticMove({ sessionId: state.id, game: nextGame });
+    const finishOptimistic = () => {
+      pendingMoveCountRef.current = Math.max(0, pendingMoveCountRef.current - 1);
+      if (pendingMoveCountRef.current === 0) {
+        setOptimisticMove(null);
+      }
+    };
+    if (activeProseLine) {
+      const prefix = activeProseLine.moves.slice(0, activeProseLine.step);
+      const basePly = activeProseLine.basePly;
+      setProseLine(null);
+      void session.playMoves([...prefix, san], true, basePly).finally(finishOptimistic);
+      return true;
+    }
+    const branch = activeLine !== null || state.ply < state.moves.length;
+    void session.playMove(from, to, promotion, branch).finally(finishOptimistic);
+    return true;
+  };
+
+  const handlePlayAnalysisLine = (moves: string[], step: number) => {
+    if (!state) return;
+    if (activeProseLine) {
+      const prefix = activeProseLine.moves.slice(0, activeProseLine.step);
+      const basePly = activeProseLine.basePly;
+      setProseLine(null);
+      void session.playMoves([...prefix, ...moves.slice(0, step)], true, basePly);
+      return;
+    }
+    const branch = activeLine !== null || state.ply < state.moves.length;
+    void session.playMoves(moves.slice(0, step), branch);
+  };
+
+  const hasDiverged = useMemo(() => {
+    if (!state) return false;
+    return (
+      state.startFen !== state.anchor.startFen ||
+      state.ply !== state.anchor.ply ||
+      state.moves.length !== state.anchor.moves.length ||
+      state.moves.some((move, index) => move !== state.anchor.moves[index])
+    );
+  }, [state]);
+
+  const navMoves = activeLine
+    ? activeLine.moves
+    : activeProseLine
+      ? activeProseLine.moves
+      : (state?.moves ?? []);
+  const navPly =
+    activeLine && state?.activeLine
+      ? state.activeLine.step
+      : activeProseLine
+        ? activeProseLine.step
+        : (state?.ply ?? 0);
+  const handleSelectNav = (nextPly: number) => {
+    setOptimisticMove(null);
+    if (activeLine) {
+      void session.selectLine(activeLine.id, nextPly);
+      return;
+    }
+    if (activeProseLine) {
+      const clamped = Math.max(0, Math.min(activeProseLine.moves.length, nextPly));
+      setProseLine(prev => (prev ? { ...prev, step: clamped } : null));
+      return;
+    }
+    void session.selectPly(nextPly);
+  };
+
+  const handleUndo = () => {
+    setOptimisticMove(null);
+    if (activeProseLine) {
+      if (activeProseLine.step > 0) {
+        setProseLine(prev => (prev ? { ...prev, step: prev.step - 1 } : null));
+      }
+      return;
+    }
+    void session.undo();
+  };
+
+  const canUndo =
+    !!state &&
+    (activeLine !== null || activeProseLine !== null
+      ? navPly > 0
+      : state.ply === state.moves.length && state.ply > 0);
+
+  const statusText =
+    activeLine && state?.activeLine
+      ? `Previewing · ${activeLine.label} (${state.activeLine.step}/${activeLine.moves.length})`
+      : activeProseLine
+        ? activeProseLine.moves.length > 0
+          ? `Previewing line (${activeProseLine.step}/${activeProseLine.moves.length})`
+          : `Viewing · ${activeProseLine.label}`
+        : annotateMode
+          ? 'Annotate · click square to highlight, or two squares for an arrow'
+          : describeTurn(shownGame, result, state?.interactive ?? true);
+
+  const hasAgentContent =
+    !!state &&
+    (state.notes.length > 0 ||
+      (state.noteEntries?.length ?? 0) > 0 ||
+      state.messages.length > 0 ||
+      state.agentStatus?.state === 'working' ||
+      state.lines.length > 0 ||
+      shownArrows.length > 0 ||
+      shownHighlights.length > 0 ||
+      state.moves.length > 0);
+
+  const activeCitations = useMemo(
+    () => (state && citedState.sessionId === state.id ? citedState.quotes : []),
+    [state, citedState],
+  );
+
+  const handleCiteSelection = useCallback(
+    (excerpt: string) => {
+      if (!state) return;
+      setCitedState(prev => {
+        const base = prev.sessionId === state.id ? prev.quotes : [];
+        if (base.includes(excerpt) || base.length >= 5) {
+          return { sessionId: state.id, quotes: base };
+        }
+        return { sessionId: state.id, quotes: [...base, excerpt] };
+      });
+      setComposerFocusSignal(n => n + 1);
+    },
+    [state],
+  );
+
+  const handleRemoveCitation = useCallback(
+    (index: number) => {
+      if (!state) return;
+      setCitedState(prev => {
+        if (prev.sessionId !== state.id) return prev;
+        return { sessionId: state.id, quotes: prev.quotes.filter((_, i) => i !== index) };
+      });
+    },
+    [state],
+  );
+
+  const currentPositionLabel = useMemo(() => {
+    if (activeProseLine) {
+      if (activeProseLine.step > 0) {
+        const san = activeProseLine.moves[activeProseLine.step - 1];
+        if (san) {
+          const moveLabel = formatMoveLabel(activeProseLine.baseFen, activeProseLine.step - 1, san);
+          return activeProseLine.label.endsWith(san)
+            ? activeProseLine.label
+            : `${activeProseLine.label} · ${moveLabel}`;
+        }
+      }
+      return activeProseLine.label;
+    }
+    if (activeLine && state?.activeLine) {
+      if (state.activeLine.step > 0) {
+        const san = activeLine.moves[state.activeLine.step - 1];
+        if (san) {
+          const moveLabel = formatMoveLabel(activeLine.baseFen, state.activeLine.step - 1, san);
+          return activeLine.label.endsWith(san)
+            ? activeLine.label
+            : `${activeLine.label} · ${moveLabel}`;
+        }
+      }
+      return activeLine.label;
+    }
+    if (!state || state.ply === 0) return 'Start';
+    const san = state.moves[state.ply - 1];
+    return san
+      ? `After ${formatMoveLabel(state.startFen, state.ply - 1, san)}`
+      : `Ply ${state.ply}`;
+  }, [state, activeLine, activeProseLine]);
+
+  const notesTargetLabel = useMemo(() => {
+    if (!state || state.notesPly === null) return null;
+    if (state.notesPly === 0) return 'Start';
+    const san = state.moves[state.notesPly - 1];
+    return san ? formatMoveLabel(state.startFen, state.notesPly - 1, san) : `ply ${state.notesPly}`;
+  }, [state]);
+
+  const threadTurnCount = (state?.messages.length ?? 0) + (state?.noteEntries?.length ?? 0);
+  const prevTurnCountRef = useRef<{ sessionId: string; count: number }>({
+    sessionId: '',
+    count: 0,
+  });
+  useEffect(() => {
+    const sid = state?.id ?? '';
+    const prev = prevTurnCountRef.current;
+    prevTurnCountRef.current = { sessionId: sid, count: threadTurnCount };
+    if (!sid || prev.sessionId !== sid || threadTurnCount <= prev.count) return;
+    const container = agentBodyRef.current;
+    if (!container) return;
+    const distanceFromBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    if (distanceFromBottom < 260) {
+      requestAnimationFrame(() => {
+        container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+      });
+    }
+  }, [state?.id, threadTurnCount]);
+
+  const copySessionId = () => {
+    if (!state) return;
+    void navigator.clipboard?.writeText(state.id).then(() => {
+      setCopiedId(true);
+      setTimeout(() => setCopiedId(false), 1600);
+    });
+  };
+
+  const handleDeleteCurrent = () => {
+    if (!state) return;
+    if (
+      state.moves.length > 0 || state.notes.length > 0 || state.lines.length > 0
+        ? window.confirm(`Delete session "${state.title || state.id}"?`)
+        : true
+    ) {
+      void session.deleteSession(state.id);
+    }
+  };
+
+  const seat = (color: 'white' | 'black') => {
+    const side = material[color];
+    const name = state?.players?.[color] || (color === 'white' ? 'White' : 'Black');
+    return (
+      <>
+        <strong className="player-name" title={name}>
+          {name}
+        </strong>
+        <CapturedPieces
+          pieces={side.pieces}
+          advantage={side.advantage}
+          pieceColor={color === 'white' ? 'black' : 'white'}
+        />
+      </>
+    );
+  };
+
+  const persistSidebarWidth = (width: number | null) => {
+    try {
+      if (width === null) window.localStorage.removeItem(SIDEBAR_STORAGE_KEY);
+      else window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(width));
+    } catch {
+      // Ignore storage errors (private mode / quota).
+    }
+  };
+
+  const handleResizerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    const currentWidth = sidebarRef.current?.getBoundingClientRect().width ?? sidebarWidth ?? 420;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = {
+      startX: event.clientX,
+      startWidth: currentWidth,
+      latestWidth: Math.round(currentWidth),
+    };
+    setResizing(true);
+  };
+
+  const handleResizerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    const next = clampSidebarWidth(drag.startWidth + (drag.startX - event.clientX));
+    drag.latestWidth = next;
+    setSidebarWidth(next);
+  };
+
+  const finishResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    dragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setResizing(false);
+    persistSidebarWidth(drag.latestWidth);
+  };
+
+  const handleResizerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = event.shiftKey ? 48 : 20;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      const base = sidebarRef.current?.getBoundingClientRect().width ?? sidebarWidth ?? 420;
+      const next = clampSidebarWidth(base + (event.key === 'ArrowLeft' ? step : -step));
+      setSidebarWidth(next);
+      persistSidebarWidth(next);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      setSidebarWidth(null);
+      persistSidebarWidth(null);
+    }
+  };
+
+  const mainStyle =
+    sidebarWidth !== null
+      ? ({ '--sidebar-width': `${sidebarWidth}px` } as CSSProperties)
+      : undefined;
+
+  return (
+    <main
+      className={`agent ${showEvalChart ? 'has-eval-chart' : ''} ${
+        activeLine || activeProseLine ? 'has-sideline' : ''
+      } ${sidebarWidth !== null ? 'has-sidebar-width' : ''} ${resizing ? 'is-resizing' : ''}`}
+      style={mainStyle}
+    >
+      <div className="workspace">
+        <section className="board-section" aria-label="Interactive chess board">
+          <div className="stage">
+            <div className="player">
+              {seat(flipped ? 'white' : 'black')}
+              <div className="board-top-right">
+                <span
+                  className={`agent-connection ${connected ? 'is-live' : 'is-offline'}`}
+                  title={connected ? 'Live session connected' : 'Reconnecting…'}
+                >
+                  <i aria-hidden="true" />
+                  {connected ? 'Live' : loading ? 'Loading…' : 'Reconnecting…'}
+                </span>
+                <OpenInMenu fen={shownFen} flipped={flipped} />
+              </div>
+            </div>
+
+            <Board
+              id="session-board"
+              position={shownGame}
+              flipped={flipped}
+              interactive={interactive}
+              onMove={handleMove}
+              arrows={shownArrows}
+              activeArrow={activeArrow}
+              activeHighlight={activeHighlight}
+              previewArrows={previewArrows}
+              previewHighlights={previewHighlights}
+              candidates={candidateArrows}
+              highlights={shownHighlights}
+              badge={moveBadge}
+              annotateMode={annotateMode}
+              onToggleArrow={(from, to) => void session.toggleUserArrow(from, to)}
+              onToggleHighlight={sq => void session.toggleUserHighlight(sq)}
+              onClearUserAnnotations={() => {
+                setPinnedMention(null);
+                if (hasUserMarks) void session.clearUserAnnotations();
+              }}
+              evalBar={<EvalBar score={evalBarScore} flipped={flipped} />}
+            />
+
+            <div className="player">
+              {seat(flipped ? 'black' : 'white')}
+              <strong className="game-status" role="status">
+                {statusText}
+              </strong>
+            </div>
+
+            {(activeLine || activeProseLine) && (
+              <div className="sideline-bar" role="region" aria-label="Previewing variation line">
+                <span
+                  className="agent-line-dot"
+                  style={{ background: activeLine ? activeLine.color : WHITE_PREVIEW_COLOR }}
+                />
+                <span className="sideline-moves">
+                  {activeProseLine ? (
+                    activeProseLine.moves.length > 0 ? (
+                      activeProseLine.moves.map((san, index) => {
+                        const step = index + 1;
+                        return (
+                          <button
+                            key={index}
+                            type="button"
+                            aria-current={activeProseLine.step === step ? 'step' : undefined}
+                            onClick={() => setProseLine(prev => (prev ? { ...prev, step } : null))}
+                          >
+                            {formatMoveLabel(activeProseLine.baseFen, index, san)}
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <strong>{activeProseLine.label}</strong>
+                    )
+                  ) : (
+                    <strong>{activeLine!.label}</strong>
+                  )}
+                </span>
+                <button
+                  className="sideline-back"
+                  onClick={() => {
+                    if (activeProseLine) setProseLine(null);
+                    else void session.selectLine(null);
+                  }}
+                >
+                  Back to position
+                </button>
+              </div>
+            )}
+
+            <div className="board-toolbar">
+              <HistoryNavigation
+                moves={navMoves}
+                ply={navPly}
+                onSelect={handleSelectNav}
+                endLabel={activeLine || activeProseLine ? 'End of line' : 'Latest move'}
+              />
+              <div className="controls">
+                <button disabled={!canUndo} onClick={handleUndo}>
+                  <Icon name="undo" size={15} />
+                  Undo
+                </button>
+                {hasDiverged && (
+                  <button
+                    title="Return to the anchor position"
+                    onClick={() => void session.resetToAnchor()}
+                  >
+                    Reset
+                  </button>
+                )}
+                <button onClick={() => void session.flip()}>
+                  <Icon name="flip" size={15} />
+                  Flip
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={annotateMode}
+                  className={annotateMode ? 'is-toggled' : undefined}
+                  title="Draw arrows & highlights (or right-click on desktop)"
+                  onClick={() => setAnnotateMode(v => !v)}
+                >
+                  <Icon name="pencil" size={14} />
+                  Annotate
+                </button>
+              </div>
+            </div>
+
+            {showEvalChart && (
+              <EvalChart
+                points={evalChart.points}
+                currentPly={activeLine || activeProseLine ? null : (state?.ply ?? null)}
+                scanning={evalChart.scanning}
+                onSelectPly={targetPly => {
+                  setProseLine(null);
+                  void session.selectPly(targetPly);
+                }}
+              />
+            )}
+          </div>
+        </section>
+
+        <div
+          className="sidebar-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar (double-click to reset)"
+          title="Drag to resize sidebar · double-click to reset"
+          tabIndex={0}
+          onPointerDown={handleResizerDown}
+          onPointerMove={handleResizerMove}
+          onPointerUp={finishResize}
+          onPointerCancel={finishResize}
+          onDoubleClick={() => {
+            setSidebarWidth(null);
+            persistSidebarWidth(null);
+          }}
+          onKeyDown={handleResizerKeyDown}
+        />
+
+        <header className="agent-header">
+          <div className="agent-header-top session-toolbar">
+            <div className="session-picker">
+              <select
+                aria-label="Session"
+                value={state?.id ?? ''}
+                onChange={event => session.selectSession(event.target.value)}
+              >
+                {session.sessions.map(item => (
+                  <option key={item.id} value={item.id}>
+                    {item.title ? `${item.title} (${item.id})` : `Session ${item.id}`}
+                  </option>
+                ))}
+              </select>
+              <div className="new-menu-wrap" ref={newMenuRef}>
+                <button
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={newMenuOpen}
+                  title="New session or load game"
+                  onClick={() => setNewMenuOpen(open => !open)}
+                >
+                  <Icon name="plus" size={14} />
+                  <span className="new-btn-label">New</span>
+                  <Icon name="chevronDown" size={13} />
+                </button>
+                {newMenuOpen && (
+                  <div className="new-menu" role="menu">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setNewMenuOpen(false);
+                        void session.createSession();
+                      }}
+                    >
+                      <Icon name="plus" size={14} />
+                      New blank board
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!state}
+                      onClick={() => {
+                        setNewMenuOpen(false);
+                        setLoadOpen(true);
+                      }}
+                    >
+                      <Icon name="upload" size={14} />
+                      Load Chess.com / PGN / FEN…
+                    </button>
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                title="Delete session"
+                aria-label="Delete session"
+                disabled={!state}
+                onClick={handleDeleteCurrent}
+              >
+                <Icon name="trash" size={14} />
+              </button>
+            </div>
+            <div className="corner-actions">
+              <button
+                type="button"
+                className="corner-icon-btn"
+                aria-label="Settings"
+                title="Settings"
+                onClick={openSettings}
+              >
+                <Icon name="settings" size={16} />
+              </button>
+              <button
+                type="button"
+                className="corner-icon-btn"
+                aria-label="Connect an agent / Getting Started"
+                title="Connect an agent / Getting Started"
+                onClick={() => setHelpOpen(true)}
+              >
+                <Icon name="help" size={17} />
+              </button>
+            </div>
+          </div>
+
+          <h2>{state?.title || 'Interactive board'}</h2>
+          {error && (
+            <p className="repertoire-error" role="alert">
+              {error}
+            </p>
+          )}
+        </header>
+
+        <section ref={sidebarRef} className="agent-panel" aria-label="Session sidebar">
+          <div ref={agentBodyRef} className="agent-body">
+            {!hasAgentContent ? (
+              <div className="agent-empty">
+                <p>
+                  Move pieces on the board, right-click to draw arrows or highlight squares, or load
+                  a Chess.com game / PGN. Click <strong>?</strong> in the top-right corner to copy a
+                  Getting Started prompt for your coding agent.
+                </p>
+                {state && (
+                  <div className="agent-empty-actions">
+                    <button type="button" className="primary" onClick={() => setHelpOpen(true)}>
+                      Connect an agent
+                    </button>
+                    <button type="button" onClick={() => setLoadOpen(true)}>
+                      Load game / FEN
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                <ConversationThread
+                  messages={state.messages}
+                  noteEntries={state.noteEntries ?? []}
+                  legacyNotes={state.notes}
+                  legacyStage={state.notesStage}
+                  legacyNotesFen={state.notesFen}
+                  legacyNotesPly={state.notesPly}
+                  legacyNotesLabel={notesTargetLabel}
+                  shownFen={shownFen}
+                  startFen={startFen}
+                  moves={stableMoves}
+                  contextLines={stableContextLines}
+                  webhook={state.webhook}
+                  agentStatus={state.agentStatus}
+                  activePreviewId={activePinnedId}
+                  onJumpToPosition={handleJumpToPosition}
+                  onJumpAndPreview={handleJumpAndPreview}
+                  onHoverMention={handleHoverShownMention}
+                  onTogglePinMention={handleTogglePinShownMention}
+                  onExploreLine={handleExploreProseLine}
+                  onRetryMessage={session.retryMessage}
+                />
+
+                {(shownArrows.length > 0 || shownHighlights.length > 0) && (
+                  <section className="agent-section" aria-label="Board annotations">
+                    <div className="agent-section-head">
+                      <h3 className="label">Annotations</h3>
+                      {hasUserMarks && (
+                        <button type="button" onClick={() => void session.clearUserAnnotations()}>
+                          Clear yours
+                        </button>
+                      )}
+                    </div>
+                    <div className="agent-legend">
+                      {agentArrows.map(arrow => (
+                        <ArrowChip
+                          key={`agent-${arrow.id}`}
+                          arrow={arrow}
+                          activeKey={`agent:${arrow.id}`}
+                          active={activeArrow === `agent:${arrow.id}`}
+                          onFocusArrow={setActiveArrow}
+                        />
+                      ))}
+                      {userArrows.map(arrow => (
+                        <ArrowChip
+                          key={`user-${arrow.id}`}
+                          arrow={arrow}
+                          badge="you"
+                          activeKey={`user:${arrow.id}`}
+                          active={activeArrow === `user:${arrow.id}`}
+                          onFocusArrow={setActiveArrow}
+                        />
+                      ))}
+                      {agentHighlights.map((h, i) => {
+                        const key = `agent:${i}:${h.square}`;
+                        return (
+                          <HighlightChip
+                            key={`ah-${h.square}-${i}`}
+                            highlight={h}
+                            activeKey={key}
+                            active={activeHighlight === key}
+                            onFocusHighlight={setActiveHighlight}
+                          />
+                        );
+                      })}
+                      {userHighlights.map((h, i) => {
+                        const key = `user:${i}:${h.square}`;
+                        return (
+                          <HighlightChip
+                            key={`uh-${h.square}-${i}`}
+                            highlight={h}
+                            badge="you"
+                            activeKey={key}
+                            active={activeHighlight === key}
+                            onFocusHighlight={setActiveHighlight}
+                          />
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {state.lines.length > 0 && (
+                  <section className="agent-section" aria-label="Sidebar lines">
+                    <div className="agent-section-head">
+                      <h3 className="label">Lines ({state.lines.length})</h3>
+                      {activeLine && (
+                        <button onClick={() => void session.selectLine(null)}>Exit preview</button>
+                      )}
+                    </div>
+                    <div className="agent-lines">
+                      {state.lines.map(line => (
+                        <LineCard
+                          key={line.id}
+                          line={line}
+                          startFen={startFen}
+                          moves={stableMoves}
+                          contextLines={stableContextLines}
+                          activePreviewId={activePinnedId}
+                          onHoverMention={handleHoverShownMention}
+                          onTogglePinMention={handleTogglePinShownMention}
+                          onExploreLine={handleExploreProseLine}
+                          activeStep={
+                            state.activeLine?.id === line.id ? state.activeLine.step : null
+                          }
+                          onSelectStep={handleSelectLineStep}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {state.moves.length > 0 && (
+                  <section className="agent-section" aria-label="Moves on the board">
+                    <div className="agent-section-head">
+                      <h3 className="label">
+                        {state.userMoves.length > 0
+                          ? `Played line (+${state.userMoves.length} yours)`
+                          : 'Played line'}
+                      </h3>
+                      {hasDiverged && (
+                        <button onClick={() => void session.resetToAnchor()}>
+                          Reset to anchor
+                        </button>
+                      )}
+                    </div>
+                    <div className="agent-moves-list">
+                      <button
+                        aria-current={!activeLine && state.ply === 0 ? 'step' : undefined}
+                        onClick={() => void session.selectPly(0)}
+                      >
+                        Start
+                      </button>
+                      {state.moves.map((san, index) => {
+                        const isUserMove =
+                          state.userMoves.length > 0 &&
+                          index >= state.moves.length - state.userMoves.length;
+                        return (
+                          <button
+                            key={index}
+                            className={isUserMove ? 'is-user-move' : undefined}
+                            aria-current={
+                              !activeLine && state.ply === index + 1 ? 'step' : undefined
+                            }
+                            onClick={() => void session.selectPly(index + 1)}
+                          >
+                            {formatMoveLabel(state.startFen, index, san)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+              </>
+            )}
+          </div>
+
+          {state && (
+            <>
+              <SelectionCiteButton containerRef={agentBodyRef} onCite={handleCiteSelection} />
+              <AgentComposer
+                webhook={state.webhook}
+                positionLabel={currentPositionLabel}
+                userMovesCount={state.userMoves.length}
+                userArrows={userArrows}
+                userHighlights={userHighlights}
+                citations={activeCitations}
+                focusSignal={composerFocusSignal}
+                disabled={!connected}
+                onRemoveCitation={handleRemoveCitation}
+                onSend={async text => {
+                  const quotesToSend = activeCitations;
+                  await session.sendMessage(text, {
+                    ...(quotesToSend.length ? { citations: quotesToSend } : {}),
+                    ...(activeProseLine
+                      ? {
+                          proseLine: {
+                            label: activeProseLine.label,
+                            moves: activeProseLine.moves,
+                            step: activeProseLine.step,
+                            shownFen,
+                            baseFen: activeProseLine.baseFen,
+                            basePly: activeProseLine.basePly,
+                          },
+                        }
+                      : {}),
+                  });
+                  if (quotesToSend.length) {
+                    setCitedState({ sessionId: state.id, quotes: [] });
+                  }
+                }}
+                onDisconnectWebhook={session.disconnectWebhook}
+                onOpenConnectHelp={() => setHelpOpen(true)}
+              />
+            </>
+          )}
+
+          <div className="agent-analysis-drawer">
+            <AnalysisPanel
+              analysis={analysis}
+              fen={shownFen}
+              engineEnabled={settings.engineEnabled}
+              explorerRatings={settings.explorerRatings}
+              onToggleEngine={enabled => void save({ engineEnabled: enabled }).catch(() => {})}
+              onChangeExplorerRatings={explorerRatings =>
+                void save({ explorerRatings }).catch(() => {})
+              }
+              onOpenSettings={openSettings}
+              onPlayLine={handlePlayAnalysisLine}
+              onHoverPreview={handleHoverShownMention}
+            />
+          </div>
+        </section>
+      </div>
+
+      <footer className="status-bar">
+        {me && (
+          <span className="status-user">
+            {me.user}
+            {me.devMode ? ' · dev' : ''}
+          </span>
+        )}
+        <span>FEN</span>
+        <code>{shownFen}</code>
+        <span className="usage status-session">
+          {state ? (
+            <button
+              type="button"
+              className="status-copy-id"
+              title="Copy Session ID"
+              onClick={copySessionId}
+            >
+              <Icon name={copiedId ? 'check' : 'copy'} size={12} />
+              {copiedId ? 'Copied ID' : `Session ${state.id}`}
+            </button>
+          ) : (
+            'No session'
+          )}{' '}
+          · {connected ? 'live' : 'reconnecting…'}
+        </span>
+      </footer>
+
+      {loadOpen && state && (
+        <LoadDialog
+          state={state}
+          onLoad={patch => session.loadIntoSession(patch)}
+          onClose={() => setLoadOpen(false)}
+        />
+      )}
+      {helpOpen && state && (
+        <ConnectAgentDialog sessionId={state.id} onClose={() => setHelpOpen(false)} />
+      )}
+    </main>
+  );
+}
+
+function OpenInMenu({ fen, flipped }: { fen: string; flipped: boolean }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const chessComUrl = `https://www.chess.com/analysis?fen=${encodeURIComponent(fen)}&flip=${flipped ? 'true' : 'false'}`;
+  const lichessUrl = `https://lichess.org/analysis/${fen.trim().replace(/\s+/g, '_')}?color=${flipped ? 'black' : 'white'}`;
+
+  return (
+    <div
+      className={`open-in-wrap ${open ? 'is-open' : ''}`}
+      ref={wrapRef}
+      onPointerEnter={event => {
+        if (event.pointerType === 'mouse') setOpen(true);
+      }}
+      onPointerLeave={event => {
+        if (event.pointerType === 'mouse') setOpen(false);
+      }}
+    >
+      <button
+        type="button"
+        className="open-in-btn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="Open position in external analysis"
+        title="Open in Chess.com or Lichess"
+        onClick={() => setOpen(v => !v)}
+      >
+        <Icon name="externalLink" size={14} />
+      </button>
+      {open && (
+        <div className="open-in-menu" role="menu" aria-label="Open position in analysis">
+          <span className="open-in-menu-heading">Open analysis in</span>
+          <a
+            role="menuitem"
+            href={chessComUrl}
+            target="_blank"
+            rel="noreferrer"
+            onClick={() => setOpen(false)}
+          >
+            <span>Chess.com</span>
+            <Icon name="externalLink" size={12} />
+          </a>
+          <a
+            role="menuitem"
+            href={lichessUrl}
+            target="_blank"
+            rel="noreferrer"
+            onClick={() => setOpen(false)}
+          >
+            <span>Lichess</span>
+            <Icon name="externalLink" size={12} />
+          </a>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ArrowChip({
+  arrow,
+  activeKey,
+  badge,
+  active,
+  onFocusArrow,
+}: {
+  arrow: SessionArrow;
+  activeKey: string;
+  badge?: string;
+  active: boolean;
+  onFocusArrow: (id: string | null) => void;
+}) {
+  return (
+    <button
+      className={`agent-chip ${active ? 'is-active' : ''}`}
+      onMouseEnter={() => onFocusArrow(activeKey)}
+      onMouseLeave={() => onFocusArrow(null)}
+      onFocus={() => onFocusArrow(activeKey)}
+      onBlur={() => onFocusArrow(null)}
+    >
+      <i style={{ background: arrow.color }} />
+      <span>{arrow.label || `${arrow.from} → ${arrow.to}`}</span>
+      {badge && <em className="chip-badge">{badge}</em>}
+    </button>
+  );
+}
+
+function HighlightChip({
+  highlight,
+  activeKey,
+  badge,
+  active,
+  onFocusHighlight,
+}: {
+  highlight: SessionHighlight;
+  activeKey: string;
+  badge?: string;
+  active: boolean;
+  onFocusHighlight: (id: string | null) => void;
+}) {
+  const showCoord =
+    !!highlight.label && !new RegExp(`\\b${highlight.square}\\b`, 'i').test(highlight.label);
+  return (
+    <button
+      type="button"
+      className={`agent-chip ${active ? 'is-active' : ''}`}
+      title={highlight.label ? `${highlight.square} — ${highlight.label}` : highlight.square}
+      onMouseEnter={() => onFocusHighlight(activeKey)}
+      onMouseLeave={() => onFocusHighlight(null)}
+      onFocus={() => onFocusHighlight(activeKey)}
+      onBlur={() => onFocusHighlight(null)}
+    >
+      <i className="is-square" style={{ background: highlight.color }} />
+      {showCoord && <code className="chip-coord">{highlight.square}</code>}
+      <span>{highlight.label || highlight.square}</span>
+      {badge && <em className="chip-badge">{badge}</em>}
+    </button>
+  );
+}
+
+const LineCard = memo(function LineCard(props: {
+  line: SessionLine;
+  startFen?: string;
+  moves: readonly string[];
+  contextLines: readonly ProseContextLine[];
+  activePreviewId: string | null;
+  onHoverMention: (preview: MentionPreview | null) => void;
+  onTogglePinMention: (id: string, preview: MentionPreview) => void;
+  onExploreLine: (label: string, target: ProseExploreTarget) => void;
+  activeStep: number | null;
+  onSelectStep: (lineId: string, step: number) => void;
+}) {
+  const {
+    line,
+    startFen,
+    moves,
+    contextLines,
+    activePreviewId,
+    onHoverMention,
+    onTogglePinMention,
+    onExploreLine,
+    activeStep,
+    onSelectStep,
+  } = props;
+  const isActive = activeStep !== null;
+
+  const lineContext = useMemo<ProsePositionContext>(
+    () => ({
+      baseFen: line.baseFen,
+      basePly: line.basePly,
+      startFen,
+      moves,
+      lines: contextLines,
+    }),
+    [line.baseFen, line.basePly, startFen, moves, contextLines],
+  );
+
+  return (
+    <article
+      className={`agent-line ${isActive ? 'is-active' : ''}`}
+      style={{ borderLeftColor: line.color }}
+    >
+      <div className="agent-line-header">
+        <button
+          className="agent-line-title"
+          onClick={() =>
+            onSelectStep(line.id, isActive ? Math.min(activeStep + 1, line.moves.length) : 1)
+          }
+        >
+          <strong>{line.label}</strong>
+        </button>
+        {line.from === 'start' && <span className="label">from start</span>}
+      </div>
+      {line.note && (
+        <div className="agent-line-note">
+          <NotesMarkdown
+            markdown={line.note}
+            context={lineContext}
+            activePreviewId={activePreviewId}
+            onHoverMention={onHoverMention}
+            onTogglePinMention={onTogglePinMention}
+            onExploreLine={onExploreLine}
+          />
+        </div>
+      )}
+      <div className="agent-line-moves">
+        {line.moves.map((san, index) => {
+          const step = index + 1;
+          return (
+            <button
+              key={index}
+              aria-current={activeStep === step ? 'step' : undefined}
+              onClick={() => onSelectStep(line.id, step)}
+            >
+              {formatMoveLabel(line.baseFen, index, san)}
+            </button>
+          );
+        })}
+      </div>
+    </article>
+  );
+});
+
+function formatMoveLabel(baseFen: string, index: number, san: string): string {
+  const parts = baseFen.split(' ');
+  const startsBlack = parts[1] === 'b';
+  const startMove = Number(parts[5]) || 1;
+  const isWhite = startsBlack ? index % 2 === 1 : index % 2 === 0;
+  const moveNumber = startMove + Math.floor((index + (startsBlack ? 1 : 0)) / 2);
+  if (isWhite) return `${moveNumber}. ${san}`;
+  if (index === 0) return `${moveNumber}… ${san}`;
+  return san;
+}
+
+function describeTurn(game: Chess, result: string | null, interactive: boolean): string {
+  if (result) return result;
+  const check = game.isCheck() ? ' · Check' : '';
+  const side = game.turn() === 'w' ? 'White to move' : 'Black to move';
+  return interactive ? `${side}${check}` : `${side}${check} · Read-only`;
+}
