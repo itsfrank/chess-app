@@ -116,13 +116,27 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             </button>
           </div>
           <small>
-            Synced to your account across devices so your browser can query Lichess directly (never
-            exposed to agent API keys).{' '}
+            Synced to your account across devices so your browser can query Lichess directly.{' '}
             <a href={LICHESS_TOKEN_CREATE_URL} target="_blank" rel="noreferrer">
               Create a token on Lichess
             </a>{' '}
             and <strong>leave all permission scopes unchecked</strong> (read-only) so exposure risk
             is minimal.
+          </small>
+          <label className="switch-label">
+            <input
+              type="checkbox"
+              className="switch"
+              disabled={!draft.lichessToken.trim()}
+              checked={draft.shareLichessTokenWithAgents && !!draft.lichessToken.trim()}
+              onChange={event => set({ shareLichessTokenWithAgents: event.target.checked })}
+            />
+            Allow agents to fetch this token
+          </label>
+          <small>
+            Off by default. When enabled, agents using your <code>chess</code> API key can download
+            this token directly to a local file via <code>GET /api/lichess-token</code> (without
+            pasting it into chat).
           </small>
           {verifyNote && <small className="settings-ok">{verifyNote}</small>}
         </div>
@@ -185,8 +199,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             <a href={FRKGG_NEW_KEY_URL} target="_blank" rel="noreferrer">
               frk.gg
             </a>
-            . Keys grant access to your board sessions only (never your Lichess token or session
-            deletion).
+            . Keys grant access to your board sessions only (never settings edits or session
+            deletion; Lichess token access is opt-in above).
           </small>
         </div>
 

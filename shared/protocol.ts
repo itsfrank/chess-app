@@ -98,6 +98,8 @@ export type UserSettings = {
   chesscomUsername: string;
   /** Read-only Lichess personal access token synced for browser-direct Explorer queries. */
   lichessToken: string;
+  /** Opt-in: allow scoped frk.gg agent API keys to fetch `lichessToken` via `GET /api/lichess-token`. */
+  shareLichessTokenWithAgents: boolean;
   engineEnabled: boolean;
   engineDepth: number;
   explorerRatings: number[];
@@ -109,6 +111,7 @@ export const ENGINE_DEPTH_LIMITS = { min: 10, max: 24 } as const;
 export const DEFAULT_USER_SETTINGS: UserSettings = {
   chesscomUsername: '',
   lichessToken: '',
+  shareLichessTokenWithAgents: false,
   engineEnabled: true,
   engineDepth: 18,
   explorerRatings: [...RATING_BUCKETS],

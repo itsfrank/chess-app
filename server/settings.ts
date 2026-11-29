@@ -47,6 +47,13 @@ export function mergeUserSettings(current: UserSettings, input: unknown): UserSe
     next.lichessToken = trimmed;
   }
 
+  if (patch.shareLichessTokenWithAgents !== undefined) {
+    if (typeof patch.shareLichessTokenWithAgents !== 'boolean') {
+      throw invalid('shareLichessTokenWithAgents');
+    }
+    next.shareLichessTokenWithAgents = patch.shareLichessTokenWithAgents;
+  }
+
   if (patch.engineEnabled !== undefined) {
     if (typeof patch.engineEnabled !== 'boolean') throw invalid('engineEnabled');
     next.engineEnabled = patch.engineEnabled;

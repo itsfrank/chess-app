@@ -134,6 +134,36 @@ describe('createApp (production forward-auth mode)', () => {
         })
       ).status,
     ).toBe(403);
+
+    // Lichess token endpoint is blocked by default until opt-in sharing is enabled
+    expect((await fetch(`${url}/api/lichess-token`, { headers: FRANK_KEY })).status).toBe(403);
+
+    // Enabling shareLichessTokenWithAgents in browser settings lets API key fetch raw text/plain token
+    const enableShare = await fetch(`${url}/api/settings`, {
+      method: 'PUT',
+      headers: { ...FRANK_SESSION, Origin: ORIGIN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shareLichessTokenWithAgents: true }),
+    });
+    expect(enableShare.status).toBe(200);
+
+    const tokenRes = await fetch(`${url}/api/lichess-token`, { headers: FRANK_KEY });
+    expect(tokenRes.status).toBe(200);
+    expect(tokenRes.headers.get('content-type')).toContain('text/plain');
+    expect(tokenRes.headers.get('cache-control')).toBe('no-store');
+    expect(await tokenRes.text()).toBe('lip_secret');
+
+    // Another account cannot read Frank's token (isolated to brother's own disabled settings -> 403)
+    expect((await fetch(`${url}/api/lichess-token`, { headers: BROTHER_SESSION })).status).toBe(
+      403,
+    );
+
+    // Clearing token while sharing is enabled yields 404
+    await fetch(`${url}/api/settings`, {
+      method: 'PUT',
+      headers: { ...FRANK_SESSION, Origin: ORIGIN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lichessToken: '' }),
+    });
+    expect((await fetch(`${url}/api/lichess-token`, { headers: FRANK_KEY })).status).toBe(404);
   });
 
   it('supports browser + agent session collaboration, enforces cross-user 404, and blocks key deletion', async () => {
@@ -202,6 +232,7 @@ describe('createApp (production forward-auth mode)', () => {
     for (const route of [
       '/api/help',
       '/api/me',
+      '/api/lichess-token',
       '/api/sessions',
       '/api/sessions/:id/state',
       '/api/sessions/:id/move',

@@ -11,7 +11,7 @@ export SESSION_ID="<session-id>"
 Pass `-H "Authorization: Bearer $CHESS_API_KEY"` on every call.
 
 - Non-JSON `401` / `403` responses come from the `frkgg` gateway (missing, expired, or revoked key).
-- API keys can read/write your own board sessions (excluding `DELETE /api/sessions/:id`). They cannot read or modify `/api/settings`.
+- API keys can read/write your own board sessions (excluding `DELETE /api/sessions/:id`). They cannot read or modify `/api/settings` (if enabled in Settings, `GET /api/lichess-token` returns the read-only Lichess token).
 - All mutation endpoints require `expectedVersion` (optimistic concurrency). On `409 VERSION_CONFLICT`, read the fresh `state` returned in the response body, verify `shownFen`/`version`, and retry once.
 
 ---
@@ -25,6 +25,20 @@ Returns this reference (`text/markdown`).
 ### `GET /api/me`
 
 Returns caller identity `{ id, user, email, role, authMethod, devMode }`.
+
+### `GET /api/lichess-token`
+
+When the user enables **"Allow agents to fetch this token"** in Settings, returns their saved read-only Lichess PAT as `text/plain` (`Cache-Control: no-store`). Returns `403` when sharing is off and `404` when no token is configured.
+
+Save it directly to a `0600` file so the token never enters stdout or conversation history:
+
+```bash
+umask 077 && mkdir -p ~/.cache/chess-app && \
+  curl -fsS -H "Authorization: Bearer $CHESS_API_KEY" "$CHESS_BASE/api/lichess-token" \
+    -o ~/.cache/chess-app/lichess-token
+```
+
+Then authenticate Lichess Explorer requests with `-H "Authorization: Bearer $(cat ~/.cache/chess-app/lichess-token)"` and never echo or print the token.
 
 ### `GET /api/sessions`
 

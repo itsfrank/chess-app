@@ -271,11 +271,40 @@ export function createApp(options: AppOptions = {}): Server {
 
     if (pathname === '/api/settings' && (method === 'GET' || method === 'PUT')) {
       void json(res, async () => {
-        // Both GET and PUT are browser-only because settings hold the user's synced Lichess PAT.
+        // Both GET and PUT are browser-only so API keys cannot read arbitrary settings or flip toggles.
         requireSessionMethod(authUser);
         if (method === 'PUT') return settings.update(authUser.id, await readJson(req));
         return settings.get(authUser.id);
       });
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/lichess-token') {
+      try {
+        const userSettings = settings.get(authUser.id);
+        if (!userSettings.shareLichessTokenWithAgents) {
+          throw new HttpError(
+            403,
+            'Lichess token sharing with agents is disabled in Settings',
+            'LICHESS_TOKEN_SHARING_DISABLED',
+          );
+        }
+        if (!userSettings.lichessToken) {
+          throw new HttpError(
+            404,
+            'No Lichess token is configured in Settings',
+            'LICHESS_TOKEN_NOT_CONFIGURED',
+          );
+        }
+        res
+          .writeHead(200, {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Cache-Control': 'no-store',
+          })
+          .end(userSettings.lichessToken);
+      } catch (error) {
+        sendHttpError(res, error, 500);
+      }
       return;
     }
 

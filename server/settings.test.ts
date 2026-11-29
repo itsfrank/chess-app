@@ -10,6 +10,7 @@ describe('mergeUserSettings', () => {
     const next = mergeUserSettings(DEFAULT_USER_SETTINGS, {
       chesscomUsername: ' hikaru ',
       lichessToken: ' lip_abc123 ',
+      shareLichessTokenWithAgents: true,
       engineEnabled: false,
       engineDepth: 20,
       explorerRatings: [1600, 1400, 1600],
@@ -18,11 +19,18 @@ describe('mergeUserSettings', () => {
     expect(next).toEqual({
       chesscomUsername: 'hikaru',
       lichessToken: 'lip_abc123',
+      shareLichessTokenWithAgents: true,
       engineEnabled: false,
       engineDepth: 20,
       explorerRatings: [1400, 1600],
       explorerSpeeds: ['rapid', 'blitz'],
     });
+
+    expect(() =>
+      mergeUserSettings(DEFAULT_USER_SETTINGS, {
+        shareLichessTokenWithAgents: 'yes',
+      }),
+    ).toThrow(/shareLichessTokenWithAgents/);
 
     expect(() => mergeUserSettings(DEFAULT_USER_SETTINGS, { engineDepth: 99 })).toThrow(
       /engineDepth/,

@@ -12,13 +12,15 @@ export function ConnectAgentDialog({
   sessionId: string;
   onClose: () => void;
 }) {
-  const { me } = useAppContext();
+  const { me, settings } = useAppContext();
   const [includeStockfish, setIncludeStockfish] = useState(true);
   const [includeLichess, setIncludeLichess] = useState(true);
   const [copied, setCopied] = useState<'id' | 'prompt' | null>(null);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://chess.frk.gg';
   const isDev = me?.devMode === true;
+  const shareLichessToken =
+    settings.shareLichessTokenWithAgents && settings.lichessToken.trim().length > 0;
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -51,13 +53,20 @@ export function ConnectAgentDialog({
     }
 
     if (includeLichess) {
-      lines.push(
-        `- (Optional) Opening frequencies: if we need move popularity data, check if \`$LICHESS_TOKEN\` is set and query \`https://explorer.lichess.org/lichess\` directly (if unset, ask me for a read-only zero-scope Lichess PAT).`,
-      );
+      if (shareLichessToken) {
+        const bearer = isDev ? 'dev' : '$CHESS_API_KEY';
+        lines.push(
+          `- (Optional) Opening frequencies: if we need move popularity data, fetch my read-only Lichess token straight to a \`0600\` file (never echo or print the token): \`umask 077 && mkdir -p ~/.cache/chess-app && curl -fsS -H "Authorization: Bearer ${bearer}" "${origin}/api/lichess-token" -o ~/.cache/chess-app/lichess-token\`, then query \`https://explorer.lichess.org/lichess\` with \`-H "Authorization: Bearer $(cat ~/.cache/chess-app/lichess-token)"\`.`,
+        );
+      } else {
+        lines.push(
+          `- (Optional) Opening frequencies: if we need move popularity data, check if \`$LICHESS_TOKEN\` is set and query \`https://explorer.lichess.org/lichess\` directly (if unset, ask me for a read-only zero-scope Lichess PAT).`,
+        );
+      }
     }
 
     return lines.join('\n');
-  }, [origin, sessionId, isDev, includeStockfish, includeLichess]);
+  }, [origin, sessionId, isDev, includeStockfish, includeLichess, shareLichessToken]);
 
   const copy = (kind: 'id' | 'prompt', text: string) => {
     void navigator.clipboard?.writeText(text).then(() => {
