@@ -22,6 +22,9 @@ describe('move quality classifier', () => {
       reviewMove(san, mover, cp(before, 'e4'), cp(after)).quality.id;
 
     expect(label(30, 20, 'white', 'e4')).toBe('best');
+    // Near-equal alternatives (<= 1% win-chance loss, ~10 cp near 0.0) also earn Best.
+    expect(label(30, 35)).toBe('best');
+    expect(label(30, 22)).toBe('best');
     expect(label(30, 15)).toBe('excellent');
     expect(label(30, -15)).toBe('good');
     expect(label(30, -60)).toBe('inaccuracy');

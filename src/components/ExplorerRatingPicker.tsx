@@ -1,53 +1,56 @@
+import { useState, type KeyboardEvent } from 'react';
 import { RATING_BUCKETS } from '../../shared/protocol';
 
-const PRESETS: readonly { label: string; ratings: readonly number[] }[] = [
-  { label: 'All', ratings: RATING_BUCKETS },
-  { label: '<1400', ratings: [0, 1000, 1200] },
-  { label: '1000–1600', ratings: [1000, 1200, 1400] },
-  { label: '1400–2000', ratings: [1400, 1600, 1800] },
-  { label: '1800+', ratings: [1800, 2000, 2200, 2500] },
-  { label: '2200+', ratings: [2200, 2500] },
-];
+/**
+ * Discrete boundary stops for Lichess Explorer rating ranges.
+ * Each adjacent pair `(RATING_STOPS[i], RATING_STOPS[i + 1])` corresponds to `RATING_BUCKETS[i]`
+ * (e.g. `1200–1800` maps to `[1200, 1400, 1600]`, covering ratings 1200–1799 on Lichess).
+ */
+export const RATING_STOPS = [...RATING_BUCKETS, Infinity] as const;
 
-export function ratingBucketLabel(bucket: number): string {
-  if (bucket === 0) return '<1000';
-  if (bucket === 2500) return '2500+';
-  return String(bucket);
+const MAX_STOP_IDX = RATING_STOPS.length - 1;
+
+export function stopLabel(stop: number): string {
+  return stop === Infinity ? '∞' : String(stop);
 }
 
-/** Formats selected Lichess Elo buckets into a compact human-readable range (e.g. "1400–2000", "1800+"). */
-export function formatRatingRange(ratings: readonly number[]): string {
-  const unique = [...new Set(ratings)].sort((a, b) => a - b);
-  if (unique.length === 0 || unique.length === RATING_BUCKETS.length) return 'All Elo';
+/** Converts two boundary stop indices (in either order) into the inclusive Lichess rating buckets. */
+export function bucketsForBounds(aIdx: number, bIdx: number): number[] {
+  const lo = Math.max(0, Math.min(MAX_STOP_IDX - 1, Math.min(aIdx, bIdx)));
+  const hi = Math.max(lo + 1, Math.min(MAX_STOP_IDX, Math.max(aIdx, bIdx)));
+  return RATING_BUCKETS.slice(lo, hi);
+}
 
-  const indices = unique
+/** Maps a Lichess bucket array onto its contiguous `[lo, hi]` stop indices in `RATING_STOPS`. */
+export function boundsFromRatings(ratings: readonly number[]): { lo: number; hi: number } {
+  const indices = [...new Set(ratings)]
     .map(r => RATING_BUCKETS.indexOf(r as (typeof RATING_BUCKETS)[number]))
-    .filter(i => i >= 0);
-  if (indices.length === 0) return 'All Elo';
+    .filter(i => i >= 0)
+    .sort((a, b) => a - b);
 
-  const isContiguous = indices.every((idx, pos) => pos === 0 || idx === indices[pos - 1]! + 1);
-  if (!isContiguous) {
-    return unique.map(ratingBucketLabel).join(', ');
+  if (indices.length === 0 || indices.length === RATING_BUCKETS.length) {
+    return { lo: 0, hi: MAX_STOP_IDX };
   }
-
-  const firstIdx = indices[0]!;
-  const lastIdx = indices[indices.length - 1]!;
-  const low = RATING_BUCKETS[firstIdx]!;
-  const nextBucket = RATING_BUCKETS[lastIdx + 1];
-
-  if (low === 0 && nextBucket !== undefined) return `<${nextBucket}`;
-  if (nextBucket === undefined) return `${low}+`;
-  return `${low}–${nextBucket}`;
+  return {
+    lo: indices[0]!,
+    hi: indices[indices.length - 1]! + 1,
+  };
 }
 
-function sameRatings(a: readonly number[], b: readonly number[]): boolean {
-  if (a.length !== b.length) return false;
-  const sortedA = [...a].sort((x, y) => x - y);
-  const sortedB = [...b].sort((x, y) => x - y);
-  return sortedA.every((v, i) => v === sortedB[i]);
+/** Formats selected Lichess Elo buckets into a compact range (e.g. "All Elo", "0–1800", "1800+", "1200–1800"). */
+export function formatRatingRange(ratings: readonly number[]): string {
+  const { lo, hi } = boundsFromRatings(ratings);
+  if (lo === 0 && hi === MAX_STOP_IDX) return 'All Elo';
+  if (lo === 0) return `0–${RATING_STOPS[hi]}`;
+  if (hi === MAX_STOP_IDX) return `${RATING_STOPS[lo]}+`;
+  return `${RATING_STOPS[lo]}–${RATING_STOPS[hi]}`;
 }
 
-/** Reusable Lichess Explorer Elo bucket selector with quick range presets. */
+/**
+ * Click-two-bounds Lichess Explorer Elo ribbon (`0 … ∞`).
+ * Supports All (`0–∞`), `0–x`, `x+` (`x–∞`), and `a–b`, wrapping cleanly to a 0-gap 5×2 grid
+ * inside narrow containers via CSS `@container`.
+ */
 export function ExplorerRatingPicker({
   ratings,
   onChange,
@@ -55,55 +58,110 @@ export function ExplorerRatingPicker({
   ratings: readonly number[];
   onChange: (next: number[]) => void;
 }) {
-  const selected = new Set(ratings);
+  const { lo, hi } = boundsFromRatings(ratings);
+  const isAll = lo === 0 && hi === MAX_STOP_IDX;
+  const [pending, setPending] = useState<number | null>(null);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
-  const toggleBucket = (bucket: number) => {
-    const next = new Set(selected);
-    if (next.has(bucket)) {
-      if (next.size <= 1) return; // Lichess requires at least one rating bucket.
-      next.delete(bucket);
-    } else {
-      next.add(bucket);
+  const previewLo =
+    pending !== null && hoverIdx !== null && hoverIdx !== pending
+      ? Math.min(pending, hoverIdx)
+      : null;
+  const previewHi =
+    pending !== null && hoverIdx !== null && hoverIdx !== pending
+      ? Math.max(pending, hoverIdx)
+      : null;
+
+  const handleStopClick = (idx: number) => {
+    if (pending === null) {
+      setPending(idx);
+      return;
     }
-    onChange([...next].sort((a, b) => a - b));
+    if (pending === idx) {
+      setPending(null);
+      return;
+    }
+    const next = bucketsForBounds(pending, idx);
+    setPending(null);
+    setHoverIdx(null);
+    onChange(next);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape' && pending !== null) {
+      event.stopPropagation();
+      setPending(null);
+      setHoverIdx(null);
+    }
   };
 
   return (
-    <div className="elo-picker">
-      <div className="elo-presets" role="group" aria-label="Elo range presets">
-        {PRESETS.map(preset => (
-          <button
-            key={preset.label}
-            type="button"
-            className={`elo-preset ${sameRatings(ratings, preset.ratings) ? 'is-active' : ''}`}
-            onClick={() => onChange([...preset.ratings])}
-          >
-            {preset.label}
-          </button>
-        ))}
-      </div>
-      <div className="elo-buckets" role="group" aria-label="Lichess rating buckets">
-        {RATING_BUCKETS.map(bucket => {
-          const active = selected.has(bucket);
-          const locked = active && selected.size === 1;
+    <div className="elo-picker" onKeyDown={handleKeyDown}>
+      <div
+        className="elo-ribbon"
+        role="group"
+        aria-label="Lichess Elo range bounds"
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        {RATING_STOPS.map((stop, idx) => {
+          const isPending = pending === idx;
+          const isEndpoint = pending === null && (idx === lo || idx === hi);
+          const inRange = pending === null && idx > lo && idx < hi;
+          const inPreview =
+            previewLo !== null && previewHi !== null && idx >= previewLo && idx <= previewHi;
+          const label = stopLabel(stop);
+          const ariaLabel =
+            stop === Infinity
+              ? 'No upper Elo limit (∞)'
+              : stop === 0
+                ? '0 Elo (minimum)'
+                : `${stop} Elo`;
+
+          const className = [
+            'elo-stop',
+            isPending ? 'is-pending' : '',
+            isEndpoint ? 'is-endpoint' : '',
+            inRange ? 'in-range' : '',
+            !isPending && inPreview ? 'in-preview' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+
           return (
             <button
-              key={bucket}
+              key={label}
               type="button"
-              className={`elo-bucket ${active ? 'is-active' : ''}`}
-              aria-pressed={active}
-              disabled={locked}
-              title={
-                locked
-                  ? 'At least one rating bucket must stay selected'
-                  : `Toggle ${ratingBucketLabel(bucket)} Elo bucket`
-              }
-              onClick={() => toggleBucket(bucket)}
+              className={className}
+              aria-label={ariaLabel}
+              aria-pressed={isEndpoint || isPending}
+              onMouseEnter={() => setHoverIdx(idx)}
+              onFocus={() => setHoverIdx(idx)}
+              onBlur={() => setHoverIdx(prev => (prev === idx ? null : prev))}
+              onClick={() => handleStopClick(idx)}
             >
-              {ratingBucketLabel(bucket)}
+              {label}
             </button>
           );
         })}
+      </div>
+
+      <div className="elo-ribbon-foot">
+        <span className="elo-ribbon-hint">
+          {pending !== null
+            ? `From ${stopLabel(RATING_STOPS[pending]!)} — pick 2nd bound`
+            : 'Pick 2 bounds (0 or ∞ for open-ended)'}
+        </span>
+        <button
+          type="button"
+          className={`elo-all-btn ${pending === null && isAll ? 'is-active' : ''}`}
+          onClick={() => {
+            setPending(null);
+            setHoverIdx(null);
+            onChange([...RATING_BUCKETS]);
+          }}
+        >
+          All
+        </button>
       </div>
     </div>
   );

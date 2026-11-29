@@ -150,8 +150,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             onChange={explorerRatings => set({ explorerRatings })}
           />
           <small>
-            Each Lichess rating bucket includes games up to the next bucket (e.g. 1400–2000 selects
-            1400, 1600, and 1800).
+            Pick any two bounds to filter games between them (e.g. 1200–1800, 0–1800, 1800–∞, or
+            All).
           </small>
         </fieldset>
 

@@ -171,7 +171,7 @@ export type SessionController = {
   /** Creates a fresh session and loads a position/PGN into it (or reuses current if blank). */
   loadIntoSession: (patch: Omit<SessionStatePatch, 'expectedVersion'>) => Promise<void>;
   playMove: (from: Square, to: Square, promotion?: Promotion, branch?: boolean) => Promise<void>;
-  playMoves: (moves: string[], branch?: boolean, atPly?: number) => Promise<void>;
+  playMoves: (moves: string[], branch?: boolean, atPly?: number, baseFen?: string) => Promise<void>;
   selectPly: (ply: number) => Promise<void>;
   selectLine: (id: string | null, step?: number) => Promise<void>;
   undo: () => Promise<void>;
@@ -628,13 +628,14 @@ export function useSession(): SessionController {
   );
 
   const playMoves = useCallback(
-    (moves: string[], branch?: boolean, atPly?: number) =>
+    (moves: string[], branch?: boolean, atPly?: number, baseFen?: string) =>
       mutate(cur =>
         sessionsApi.move(cur.id, {
           expectedVersion: cur.version,
           moves,
           ...(branch ? { branch: true } : {}),
           ...(atPly !== undefined ? { atPly } : {}),
+          ...(baseFen ? { baseFen } : {}),
         }),
       ),
     [mutate],

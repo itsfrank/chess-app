@@ -7,7 +7,7 @@ import { STANDARD_START_FEN } from './session.ts';
 export const QUALITIES = [
   { id: 'book', label: 'Book', glyph: '📖', maxLoss: 0 },
   { id: 'great', label: 'Great', glyph: '!', maxLoss: 0 },
-  { id: 'best', label: 'Best', glyph: '★', maxLoss: 0 },
+  { id: 'best', label: 'Best', glyph: '★', maxLoss: 1 },
   { id: 'excellent', label: 'Excellent', glyph: '✓', maxLoss: 2 },
   { id: 'good', label: 'Good', glyph: '✓', maxLoss: 5 },
   { id: 'inaccuracy', label: 'Inaccuracy', glyph: '?!', maxLoss: 10 },
@@ -24,7 +24,7 @@ export type MoveReview = {
   /** The mover's winning chances before and after the move, 0 to 100. */
   before: number;
   after: number;
-  /** The engine's choice in SAN; equal to the move played when the label is Great or Best. */
+  /** The engine's top choice in SAN. */
   best: string | null;
   /** 0 to 100 for this one move. */
   accuracy: number;

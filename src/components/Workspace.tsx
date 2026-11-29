@@ -62,13 +62,21 @@ const NO_MOVES: readonly string[] = [];
 
 type ProsePreviewLine = {
   sessionId: string;
-  anchorVersion: number;
+  anchorKey: string;
   baseFen: string;
   basePly: number;
   label: string;
   moves: string[];
   step: number;
 };
+
+function boardAnchorKey(state: {
+  startFen: string;
+  ply: number;
+  moves: readonly string[];
+}): string {
+  return `${state.startFen}|${state.ply}|${state.moves.join(' ')}`;
+}
 const SIDEBAR_STORAGE_KEY = 'chess-app.sidebarWidth';
 const MIN_SIDEBAR_WIDTH = 280;
 const MAX_SIDEBAR_WIDTH = 820;
@@ -170,7 +178,7 @@ export function Workspace() {
     proseLine &&
     state &&
     proseLine.sessionId === state.id &&
-    proseLine.anchorVersion === state.version &&
+    proseLine.anchorKey === boardAnchorKey(state) &&
     state.activeLine === null
       ? proseLine
       : null;
@@ -427,7 +435,7 @@ export function Workspace() {
         const hasBase = !!position.proseLine.baseFen;
         setProseLine({
           sessionId: curState.id,
-          anchorVersion: curState.version,
+          anchorKey: boardAnchorKey(curState),
           baseFen: hasBase ? position.proseLine.baseFen! : position.fen,
           basePly: position.proseLine.basePly ?? curState.ply,
           label: position.proseLine.label,
@@ -468,13 +476,29 @@ export function Workspace() {
           }
         }
       } catch {
-        // Fall through to local FEN preview.
+        // Fall through to sidebar line scan or local FEN preview.
+      }
+
+      for (const line of curState.lines) {
+        try {
+          const probe = new Chess(line.baseFen);
+          for (let i = 0; i < line.moves.length; i++) {
+            probe.move(line.moves[i]!);
+            if (probe.fen() === position.fen) {
+              setProseLine(null);
+              void selectLine(line.id, i + 1);
+              return;
+            }
+          }
+        } catch {
+          // Ignore malformed line; try next.
+        }
       }
 
       if (curState.activeLine) void selectLine(null);
       setProseLine({
         sessionId: curState.id,
-        anchorVersion: curState.version,
+        anchorKey: boardAnchorKey(curState),
         baseFen: position.fen,
         basePly: curState.ply,
         label: position.label,
@@ -525,7 +549,7 @@ export function Workspace() {
 
       setProseLine({
         sessionId: curState.id,
-        anchorVersion: curState.version,
+        anchorKey: boardAnchorKey(curState),
         baseFen: target.baseFen,
         basePly: target.basePly,
         label,
@@ -628,8 +652,9 @@ export function Workspace() {
     if (activeProseLine) {
       const prefix = activeProseLine.moves.slice(0, activeProseLine.step);
       const basePly = activeProseLine.basePly;
+      const baseFen = activeProseLine.baseFen;
       setProseLine(null);
-      void session.playMoves([...prefix, san], true, basePly).finally(finishOptimistic);
+      void session.playMoves([...prefix, san], true, basePly, baseFen).finally(finishOptimistic);
       return true;
     }
     const branch = activeLine !== null || state.ply < state.moves.length;
@@ -642,8 +667,9 @@ export function Workspace() {
     if (activeProseLine) {
       const prefix = activeProseLine.moves.slice(0, activeProseLine.step);
       const basePly = activeProseLine.basePly;
+      const baseFen = activeProseLine.baseFen;
       setProseLine(null);
-      void session.playMoves([...prefix, ...moves.slice(0, step)], true, basePly);
+      void session.playMoves([...prefix, ...moves.slice(0, step)], true, basePly, baseFen);
       return;
     }
     const branch = activeLine !== null || state.ply < state.moves.length;
@@ -731,8 +757,20 @@ export function Workspace() {
       }
     } else if (activeProseLine) {
       const prefix = activeProseLine.moves.slice(0, activeProseLine.step);
+      const baseMatchesMainline =
+        activeProseLine.basePly <= state.moves.length &&
+        (() => {
+          try {
+            return (
+              replayFrom(state.startFen, state.moves.slice(0, activeProseLine.basePly)).fen() ===
+              activeProseLine.baseFen
+            );
+          } catch {
+            return false;
+          }
+        })();
       setProseLine(null);
-      if (activeProseLine.baseFen === state.startFen || activeProseLine.moves.length > 0) {
+      if (baseMatchesMainline) {
         const merged = [...state.moves.slice(0, activeProseLine.basePly), ...prefix];
         await session.patchState({
           moves: merged,

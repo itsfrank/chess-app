@@ -699,4 +699,58 @@ describe('SessionManager', () => {
     expect(s8.quiz).toBeNull();
     expect(s8.moves).toHaveLength(15);
   });
+
+  it('commits moves cleanly from a jumped historical baseFen even after mainline diverged', () => {
+    const manager = new SessionManager();
+    const s = manager.create('u1');
+    // Mainline anchored at 1. d4 Nf6 2. c4 c5 3. d5 b5
+    const s2 = manager.setState(
+      'u1',
+      s.id,
+      {
+        expectedVersion: s.version,
+        moves: ['d4', 'Nf6', 'c4', 'c5', 'd5', 'b5'],
+      },
+      'agent',
+    );
+    // Suppose a reply was anchored at a custom Move-8 Black FEN where 8...Nxe4 is legal
+    const move8BlackFen = 'rnbqk2r/p3ppbp/3p1np1/1ppP4/2P1P3/1PN5/P4PPP/R1BQKBNR b KQkq - 0 8';
+
+    // User plays a move from that jumped custom FEN while mainline is still at ply 6 (White to move)
+    const afterCustom = manager.playMove(
+      'u1',
+      s.id,
+      {
+        expectedVersion: s2.version,
+        moves: ['Nxe4'],
+        branch: true,
+        atPly: s2.ply,
+        baseFen: move8BlackFen,
+      },
+      'user',
+    );
+    expect(afterCustom.startFen).toBe(move8BlackFen);
+    expect(afterCustom.moves).toEqual(['Nxe4']);
+    expect(afterCustom.ply).toBe(1);
+    expect(afterCustom.turn).toBe('white');
+    // Original anchor is preserved so Reset returns to the agent's anchor
+    expect(afterCustom.anchor.moves).toEqual(['d4', 'Nf6', 'c4', 'c5', 'd5', 'b5']);
+
+    // Playing from a baseFen that matches an anchor ply restores the anchor move prefix
+    const afterAnchorBranch = manager.playMove(
+      'u1',
+      s.id,
+      {
+        expectedVersion: afterCustom.version,
+        moves: ['Nf3'],
+        branch: true,
+        atPly: 0,
+        baseFen: s2.fen,
+      },
+      'user',
+    );
+    expect(afterAnchorBranch.startFen).toBe(s2.startFen);
+    expect(afterAnchorBranch.moves).toEqual(['d4', 'Nf6', 'c4', 'c5', 'd5', 'b5', 'Nf3']);
+    expect(afterAnchorBranch.ply).toBe(7);
+  });
 });

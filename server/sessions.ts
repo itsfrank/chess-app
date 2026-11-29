@@ -805,6 +805,7 @@ export class SessionManager {
 
     const branch = body.branch === true;
     const atPly = body.atPly === undefined ? undefined : parsePly(body.atPly, prev.moves.length);
+    const requestedBaseFen = body.baseFen === undefined ? undefined : parseFen(body.baseFen);
 
     let nextStartFen = prev.startFen;
     let nextMoves = [...prev.moves];
@@ -812,7 +813,55 @@ export class SessionManager {
     let nextActiveLine = cloneActiveLine(prev.activeLine);
     let preserveDisplay = false;
 
-    if (atPly !== undefined && atPly === prev.moves.length) {
+    if (requestedBaseFen !== undefined) {
+      if (!branch) {
+        throw new HttpError(
+          400,
+          'Pass branch: true to play from a custom or historical base position',
+          'BRANCH_REQUIRED',
+        );
+      }
+      const matchPlyIn = (startFen: string, lineMoves: readonly string[]): number | null => {
+        try {
+          const probe = new Chess(startFen);
+          if (probe.fen() === requestedBaseFen) return 0;
+          for (let i = 0; i < lineMoves.length; i++) {
+            probe.move(lineMoves[i]!);
+            if (probe.fen() === requestedBaseFen) return i + 1;
+          }
+        } catch {
+          // Ignore malformed history; fall through to direct baseFen.
+        }
+        return null;
+      };
+
+      const atPlyMatches =
+        atPly !== undefined &&
+        atPly <= prev.moves.length &&
+        replayStrict(prev.startFen, prev.moves.slice(0, atPly)).fen() === requestedBaseFen;
+      if (atPlyMatches) {
+        nextMoves = prev.moves.slice(0, atPly);
+        nextPly = atPly;
+      } else {
+        const mainMatch = matchPlyIn(prev.startFen, prev.moves);
+        if (mainMatch !== null) {
+          nextMoves = prev.moves.slice(0, mainMatch);
+          nextPly = mainMatch;
+        } else {
+          const anchorMatch = matchPlyIn(prev.anchor.startFen, prev.anchor.moves);
+          if (anchorMatch !== null) {
+            nextStartFen = prev.anchor.startFen;
+            nextMoves = prev.anchor.moves.slice(0, anchorMatch);
+            nextPly = anchorMatch;
+          } else {
+            nextStartFen = requestedBaseFen;
+            nextMoves = [];
+            nextPly = 0;
+          }
+        }
+      }
+      nextActiveLine = null;
+    } else if (atPly !== undefined && atPly === prev.moves.length) {
       // Explicit tip append: allows agent to extend mainline without clobbering user's browsing view.
       preserveDisplay = prev.activeLine !== null || prev.ply < prev.moves.length;
     } else if (atPly !== undefined && atPly < prev.moves.length) {

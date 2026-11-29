@@ -454,6 +454,8 @@ export type SessionMoveRequest = {
   branch?: boolean;
   /** Optional mainline ply target; `atPly === moves.length` appends to tip without truncating browsing view. */
   atPly?: number;
+  /** Optional base FEN when committing moves from a jumped historical reply or custom-FEN preview. */
+  baseFen?: string;
 };
 
 export type SessionNavigateRequest =
