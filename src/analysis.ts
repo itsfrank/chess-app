@@ -4,10 +4,10 @@ import type { Annotation, Evaluation } from '../shared/protocol';
 /** Colours of the top three candidate lines, shared by the panel's dots and the board arrows. */
 export const lineColors = ['#60a5fa', '#f5dc50', '#f472ce'];
 
-const formattedLines = new Map<string, string[]>();
+const formattedLines = new Map<string, readonly string[]>();
 
 /** Adds move numbers to a SAN continuation starting from `fen`: "1. e4", "e5", "2. Nf3". */
-export function formatLine(fen: string, moves: string[]): string[] {
+export function formatLine(fen: string, moves: readonly string[]): readonly string[] {
   // Re-rendered on every engine update; replaying each line with chess.js each time adds up.
   const key = `${fen}|${moves.join(' ')}`;
   const cached = formattedLines.get(key);
@@ -18,7 +18,7 @@ export function formatLine(fen: string, moves: string[]): string[] {
   return formatted;
 }
 
-function numberLine(fen: string, moves: string[]): string[] {
+function numberLine(fen: string, moves: readonly string[]): string[] {
   const board = new Chess(fen);
   return moves.map((move, index) => {
     const number = board.moveNumber();

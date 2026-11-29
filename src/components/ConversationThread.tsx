@@ -9,6 +9,7 @@ import type {
   SessionPositionRef,
   SessionWebhookSummary,
 } from '../../shared/session';
+import { useInitialIds } from '../hooks/useInitialIds';
 import type { ProseContextLine, ProseExploreTarget, ProsePositionContext } from '../proseMoves';
 import { Icon } from './Icon';
 import { NotesMarkdown, type MentionPreview } from './NotesMarkdown';
@@ -69,6 +70,7 @@ type TimelineItem =
  * the top to reset the board or get hover feedback.
  */
 export const ConversationThread = memo(function ConversationThread({
+  sessionId,
   messages,
   noteEntries,
   legacyNotes,
@@ -90,6 +92,7 @@ export const ConversationThread = memo(function ConversationThread({
   onExploreLine,
   onRetryMessage,
 }: {
+  sessionId: string;
   messages: readonly SessionMessage[];
   noteEntries: readonly SessionNoteEntry[];
   legacyNotes: string;
@@ -157,6 +160,11 @@ export const ConversationThread = memo(function ConversationThread({
     return items;
   }, [messages, effectiveEntries]);
 
+  const initialEntryIds = useInitialIds(
+    sessionId,
+    effectiveEntries.map(entry => entry.id),
+  );
+
   const lastItem = timeline[timeline.length - 1];
   const pendingUserMsgId = lastItem?.kind === 'user' ? lastItem.id : null;
   const agentWorking = agentStatus?.state === 'working';
@@ -182,6 +190,7 @@ export const ConversationThread = memo(function ConversationThread({
           <AgentReplyTurn
             key={item.id}
             entry={item.entry}
+            deferInitialParse={initialEntryIds.has(item.id)}
             agentName={agentName}
             isOnBoard={shownFen === item.entry.position.fen}
             agentWorking={agentWorking}
@@ -302,6 +311,7 @@ const UserTurn = memo(function UserTurn({
 
 const AgentReplyTurn = memo(function AgentReplyTurn({
   entry,
+  deferInitialParse,
   agentName,
   isOnBoard,
   agentWorking,
@@ -316,6 +326,7 @@ const AgentReplyTurn = memo(function AgentReplyTurn({
   onExploreLine,
 }: {
   entry: SessionNoteEntry;
+  deferInitialParse: boolean;
   agentName: string;
   isOnBoard: boolean;
   agentWorking: boolean;
@@ -407,6 +418,7 @@ const AgentReplyTurn = memo(function AgentReplyTurn({
           onTogglePinMention={onTogglePinMention}
           onJumpAndPreview={handleJumpAndPreview}
           onExploreLine={onExploreLine}
+          deferInitialParse={deferInitialParse}
         />
       </div>
     </article>

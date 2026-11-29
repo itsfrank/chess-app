@@ -56,9 +56,9 @@ export function replay(moves: readonly string[]): Chess {
 /** The position reached by playing `moves` (SAN) from `startFen`. */
 export function replayFrom(startFen: string, moves: readonly string[]): Chess {
   const game = new Chess(startFen);
-  let last: Move | undefined;
+  let last: Move | null = null;
   for (const san of moves) last = game.move(san);
-  if (last) lastMoves.set(game, last);
+  lastMoves.set(game, last);
   return game;
 }
 

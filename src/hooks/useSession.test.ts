@@ -68,7 +68,7 @@ describe('shareStructure', () => {
     expect(next.noteEntries).toBe(prev.noteEntries);
     expect(next.lines).toBe(prev.lines);
     expect(next.moves).toBe(prev.moves);
-    expect(next.annotations.user).toBe(prev.annotations.user);
+    expect(next.annotations).toBe(prev.annotations);
   });
 
   it('replaces only the items that changed', () => {
@@ -85,6 +85,17 @@ describe('shareStructure', () => {
       'Then e5, revised',
       'New',
     ]);
+  });
+
+  it('keeps surviving items when the oldest is trimmed and indexes shift', () => {
+    const prev = makeState();
+    const incoming = roundTrip(prev);
+    incoming.noteEntries.shift();
+    incoming.noteEntries.push({ ...incoming.noteEntries[0]!, id: 'n3', markdown: 'Newest' });
+    const next = shareStructure(prev, incoming);
+    expect(next.noteEntries[0]).toBe(prev.noteEntries[1]);
+    expect(next.noteEntries[1]).toBe(incoming.noteEntries[1]);
+    expect(next.noteEntries.map(entry => entry.id)).toEqual(['n2', 'n3']);
   });
 
   it('does not mix data across sessions', () => {

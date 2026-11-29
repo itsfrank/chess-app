@@ -28,6 +28,7 @@ import {
 } from '../chess';
 import { useAnalysis } from '../hooks/useAnalysis';
 import { useGameEvalChart } from '../hooks/useGameEvalChart';
+import { useInitialIds } from '../hooks/useInitialIds';
 import { useSession } from '../hooks/useSession';
 import {
   WHITE_PREVIEW_COLOR,
@@ -282,6 +283,7 @@ export function Workspace() {
     () => (linesJson ? (JSON.parse(linesJson) as ProseContextLine[]) : []),
     [linesJson],
   );
+  const initialLineIds = useInitialIds(state?.id ?? '', state?.lines.map(line => line.id) ?? []);
 
   const selectLine = session.selectLine;
   const selectPly = session.selectPly;
@@ -1059,6 +1061,7 @@ export function Workspace() {
             ) : (
               <>
                 <ConversationThread
+                  sessionId={state.id}
                   messages={state.messages}
                   noteEntries={state.noteEntries ?? []}
                   legacyNotes={state.notes}
@@ -1153,6 +1156,7 @@ export function Workspace() {
                         <LineCard
                           key={line.id}
                           line={line}
+                          deferInitialParse={initialLineIds.has(line.id)}
                           startFen={startFen}
                           moves={stableMoves}
                           contextLines={stableContextLines}
@@ -1451,6 +1455,7 @@ function HighlightChip({
 
 const LineCard = memo(function LineCard(props: {
   line: SessionLine;
+  deferInitialParse: boolean;
   startFen?: string;
   moves: readonly string[];
   contextLines: readonly ProseContextLine[];
@@ -1463,6 +1468,7 @@ const LineCard = memo(function LineCard(props: {
 }) {
   const {
     line,
+    deferInitialParse,
     startFen,
     moves,
     contextLines,
@@ -1511,6 +1517,7 @@ const LineCard = memo(function LineCard(props: {
             onHoverMention={onHoverMention}
             onTogglePinMention={onTogglePinMention}
             onExploreLine={onExploreLine}
+            deferInitialParse={deferInitialParse}
           />
         </div>
       )}

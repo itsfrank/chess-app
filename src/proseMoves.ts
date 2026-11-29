@@ -199,12 +199,15 @@ function loadBoard(fen: string): Chess | null {
  * hundreds of milliseconds. Results depend only on (FEN, SAN), so they are memoized here, and a
  * per-FEN index of legal destination squares rejects impossible tokens without calling `move()`.
  */
-const CACHE_LIMIT = 25_000;
-
-function remember<K, V>(cache: Map<K, V>, key: K, value: V): V {
-  if (cache.size >= CACHE_LIMIT) {
-    // Drop the oldest ~10% (Map preserves insertion order).
-    let drop = Math.ceil(CACHE_LIMIT / 10);
+/**
+ * Bounded memo: once `limit` is reached the oldest ~10% is dropped (Map keeps insertion order).
+ * Limits are per cache and sized from a 50-reply, 24-line session (~1.2k positions indexed,
+ * ~5k move attempts, ~40 line replays), so a few sessions' working sets fit without thrashing
+ * while heavier entries stay capped at a few MB in a long-lived tab.
+ */
+function remember<K, V>(cache: Map<K, V>, limit: number, key: K, value: V): V {
+  if (cache.size >= limit) {
+    let drop = Math.ceil(limit / 10);
     for (const k of cache.keys()) {
       cache.delete(k);
       if (--drop <= 0) break;
@@ -231,45 +234,53 @@ const normalizedFenCache = new Map<string, string | null>();
 const legalIndexCache = new Map<string, LegalIndex | null>();
 const moveCache = new Map<string, MoveHit | null>();
 const lineReplayCache = new Map<string, LineReplay>();
+const NORMALIZED_FEN_LIMIT = 2_000;
+const LEGAL_INDEX_LIMIT = 6_000;
+const MOVE_LIMIT = 25_000;
+const LINE_REPLAY_LIMIT = 500;
 
 /** chess.js-normalized FEN (or null when the FEN cannot be loaded at all). */
 function normalizeFen(fen: string): string | null {
   const cached = normalizedFenCache.get(fen);
   if (cached !== undefined) return cached;
-  return remember(normalizedFenCache, fen, loadBoard(fen)?.fen() ?? null);
+  return remember(normalizedFenCache, NORMALIZED_FEN_LIMIT, fen, loadBoard(fen)?.fen() ?? null);
 }
 
 const SAN_DEST = /([a-h][1-8])(?:=?[QRBNqrbn])?[+#]?[!?]*$/;
 const FILES = 'abcdefgh';
 const RANKS = '87654321';
 
-function legalIndex(fen: string): LegalIndex | null {
-  const cached = legalIndexCache.get(fen);
-  if (cached !== undefined) return cached;
-  const board = loadBoard(fen);
-  if (!board) return remember(legalIndexCache, fen, null);
-  const tos = new Set<string>();
-  const pieceTos = new Set<string>();
+/** Index built from chess.js's private generator, or null if its shape is not the expected one. */
+function internalIndex(board: Chess): LegalIndex | null {
   // chess.js's internal generator skips SAN (which plays every move to test for check and mate),
-  // several times cheaper than `moves()`. Fall back to SAN parsing if a release removes it.
+  // several times cheaper than `moves()`.
   const internal = (board as unknown as { _moves?: (options: { legal: boolean }) => unknown })
     ._moves;
   const raw = typeof internal === 'function' ? internal.call(board, { legal: true }) : null;
   if (
-    Array.isArray(raw) &&
-    raw.every(
+    !Array.isArray(raw) ||
+    !raw.every(
       (m: { to?: unknown; piece?: unknown }) =>
         typeof m.to === 'number' && typeof m.piece === 'string',
     )
   ) {
-    for (const move of raw as { to: number; piece: string }[]) {
-      // 0x88 square index → algebraic (castling moves already target the king's square).
-      const to = `${FILES[move.to & 15]}${RANKS[move.to >> 4]}`;
-      tos.add(to);
-      pieceTos.add(`${move.piece.toUpperCase()}${to}`);
-    }
-    return remember(legalIndexCache, fen, { tos, pieceTos });
+    return null;
   }
+  const tos = new Set<string>();
+  const pieceTos = new Set<string>();
+  for (const move of raw as { to: number; piece: string }[]) {
+    // 0x88 square index → algebraic (castling moves already target the king's square).
+    const to = `${FILES[move.to & 15]}${RANKS[move.to >> 4]}`;
+    tos.add(to);
+    pieceTos.add(`${move.piece.toUpperCase()}${to}`);
+  }
+  return { tos, pieceTos };
+}
+
+/** Index built from the public SAN list. */
+function sanIndex(board: Chess): LegalIndex {
+  const tos = new Set<string>();
+  const pieceTos = new Set<string>();
   for (const move of board.moves({ verbose: false }) as string[]) {
     if (move.startsWith('O-O')) {
       // Castling also parses from long algebraic (`e1g1`, `Ke1g1`), so index the king's target.
@@ -284,7 +295,37 @@ function legalIndex(fen: string): LegalIndex | null {
     tos.add(dest);
     pieceTos.add(`${/^[KQRBN]/.test(move) ? move[0] : 'P'}${dest}`);
   }
-  return remember(legalIndexCache, fen, { tos, pieceTos });
+  return { tos, pieceTos };
+}
+
+const sameSet = (a: Set<string>, b: Set<string>) =>
+  a.size === b.size && [...a].every(x => b.has(x));
+
+/**
+ * Whether the private generator still decodes as 0x88. Checked once against the public API on a
+ * position with castling, captures and promotions, so a chess.js release that changes the
+ * encoding (or drops `_moves`) falls back to `sanIndex` instead of silently rejecting real moves.
+ */
+let internalIndexTrusted: boolean | undefined;
+function trustInternalIndex(): boolean {
+  if (internalIndexTrusted === undefined) {
+    const probe = new Chess('r3k2r/1P3ppp/8/3pP3/8/8/5PPP/R3K2R w KQkq d6 0 1');
+    const fast = internalIndex(probe);
+    const slow = sanIndex(probe);
+    internalIndexTrusted =
+      !!fast && sameSet(fast.tos, slow.tos) && sameSet(fast.pieceTos, slow.pieceTos);
+  }
+  return internalIndexTrusted;
+}
+
+function legalIndex(fen: string): LegalIndex | null {
+  const cached = legalIndexCache.get(fen);
+  if (cached !== undefined) return cached;
+  const board = loadBoard(fen);
+  const index = board
+    ? ((trustInternalIndex() ? internalIndex(board) : null) ?? sanIndex(board))
+    : null;
+  return remember(legalIndexCache, LEGAL_INDEX_LIMIT, fen, index);
 }
 
 /**
@@ -329,7 +370,7 @@ function tryMove(fen: string, san: string): MoveHit | null {
       }
     }
   }
-  return remember(moveCache, key, hit);
+  return remember(moveCache, MOVE_LIMIT, key, hit);
 }
 
 type LineReplay = {
@@ -347,7 +388,7 @@ function replayLine(baseFen: string, moves: readonly string[]): LineReplay {
   const cached = lineReplayCache.get(key);
   if (cached) return cached;
   let fen = normalizeFen(baseFen);
-  if (fen === null) return remember(lineReplayCache, key, EMPTY_REPLAY);
+  if (fen === null) return remember(lineReplayCache, LINE_REPLAY_LIMIT, key, EMPTY_REPLAY);
   const fens: string[] = [fen];
   const sans: string[] = [];
   for (const san of moves) {
@@ -357,7 +398,7 @@ function replayLine(baseFen: string, moves: readonly string[]): LineReplay {
     fens.push(fen);
     sans.push(hit.san);
   }
-  return remember(lineReplayCache, key, { fens, sans });
+  return remember(lineReplayCache, LINE_REPLAY_LIMIT, key, { fens, sans });
 }
 
 /** Builds deduplicated static position snapshots from the anchor position, mainline plies, and sidebar lines. */

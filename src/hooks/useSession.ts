@@ -27,7 +27,11 @@ function sameAgentStatus(a: AgentStatus | null, b: AgentStatus | null): boolean 
   return a.state === b.state && a.message === b.message && a.updatedAt === b.updatedAt;
 }
 
-/** JSON of values already compared, so each retained object is serialized once rather than per snapshot. */
+/**
+ * JSON of values already compared, so each retained object is serialized once rather than per
+ * snapshot (entries die with their objects). Relies on session state never being mutated in
+ * place, which already holds: every update builds a new object.
+ */
 const jsonCache = new WeakMap<object, string>();
 function jsonOf(value: object): string {
   let json = jsonCache.get(value);
@@ -47,17 +51,31 @@ function reuse<T>(prev: T, next: T): T {
   return jsonOf(prev) === jsonOf(next) ? prev : next;
 }
 
-/** Reuses unchanged items (by index) and the whole array when nothing changed. */
-function reuseItems<T extends object>(prev: readonly T[], next: T[]): T[] {
+/**
+ * Reuses unchanged items, matched by id so that trimming the oldest reply or deleting a line
+ * (which shifts every later index) doesn't invalidate the survivors. Returns `prev` itself when
+ * nothing changed.
+ */
+function reuseItems<T extends { id: string }>(prev: readonly T[], next: T[]): T[] {
   if (prev === next) return next;
+  const byId = new Map(prev.map(item => [item.id, item]));
   let changed = prev.length !== next.length;
   const merged = next.map((item, index) => {
-    const old = prev[index];
+    const old = byId.get(item.id);
     const kept = old === undefined ? item : reuse(old, item);
-    if (kept !== old) changed = true;
+    if (kept !== prev[index]) changed = true;
     return kept;
   });
   return changed ? merged : (prev as T[]);
+}
+
+function reuseAnnotations(
+  prev: SessionState['annotations'],
+  next: SessionState['annotations'],
+): SessionState['annotations'] {
+  const agent = reuse(prev.agent, next.agent);
+  const user = reuse(prev.user, next.user);
+  return agent === prev.agent && user === prev.user ? prev : { ...next, agent, user };
 }
 
 /**
@@ -75,10 +93,7 @@ export function shareStructure(prev: SessionState | null, next: SessionState): S
     agentStatus: reuse(prev.agentStatus, next.agentStatus),
     messages: next.messages && reuseItems(prev.messages ?? [], next.messages),
     webhook: reuse(prev.webhook, next.webhook),
-    annotations: {
-      agent: reuse(prev.annotations.agent, next.annotations.agent),
-      user: reuse(prev.annotations.user, next.annotations.user),
-    },
+    annotations: reuseAnnotations(prev.annotations, next.annotations),
     lines: reuseItems(prev.lines, next.lines),
     activeLine: reuse(prev.activeLine, next.activeLine),
     anchor: reuse(prev.anchor, next.anchor),

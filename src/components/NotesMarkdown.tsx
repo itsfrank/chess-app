@@ -300,6 +300,7 @@ export const NotesMarkdown = memo(function NotesMarkdown({
   onTogglePinMention,
   onJumpAndPreview,
   onExploreLine,
+  deferInitialParse = false,
 }: {
   markdown: string;
   context: ProsePositionContext;
@@ -311,11 +312,20 @@ export const NotesMarkdown = memo(function NotesMarkdown({
   onTogglePinMention: (id: string, preview: MentionPreview) => void;
   onJumpAndPreview?: (id: string, preview: MentionPreview) => void;
   onExploreLine: (label: string, target: ProseExploreTarget) => void;
+  /**
+   * Paint plain Markdown first and resolve mentions in a follow-up render. For notes that mount
+   * in a batch (opening a session with dozens of replies); a single new reply parses straight
+   * away, so it doesn't flash from plain text to mention buttons.
+   */
+  deferInitialParse?: boolean;
 }) {
-  // Resolving chess mentions is the costly step, so it runs in a deferred (interruptible) render:
-  // on mount the plain Markdown paints first, and when a new mainline or new sidebar lines change
-  // every reply's context at once, React can yield to input between replies.
-  const deferredContext = useDeferredValue<ProsePositionContext | null>(context, null);
+  // Resolving chess mentions is the costly step, so context changes resolve in a deferred
+  // (interruptible) render: when a new mainline or new sidebar lines change every reply's
+  // context at once, React can yield to input between replies.
+  const deferredContext = useDeferredValue<ProsePositionContext | null>(
+    context,
+    deferInitialParse ? null : context,
+  );
   const plugins = useMemo(
     () => (deferredContext ? [remarkGfm, remarkChessMentions(deferredContext)] : PLAIN_PLUGINS),
     [deferredContext],
