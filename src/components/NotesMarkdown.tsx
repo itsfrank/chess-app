@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useMemo, type ReactNode } from 'react';
+import { createContext, memo, useContext, useDeferredValue, useMemo, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -56,13 +56,21 @@ function encodeMentionHref(payload: EncodedMention): string {
   return `${MENTION_PREFIX}${encodeURIComponent(JSON.stringify(payload))}`;
 }
 
+const decodedMentions = new Map<string, EncodedMention | null>();
+
 function decodeMentionHref(href: string | undefined): EncodedMention | null {
   if (!href || !href.startsWith(MENTION_PREFIX)) return null;
+  const cached = decodedMentions.get(href);
+  if (cached !== undefined) return cached;
+  let decoded: EncodedMention | null;
   try {
-    return JSON.parse(decodeURIComponent(href.slice(MENTION_PREFIX.length))) as EncodedMention;
+    decoded = JSON.parse(decodeURIComponent(href.slice(MENTION_PREFIX.length))) as EncodedMention;
   } catch {
-    return null;
+    decoded = null;
   }
+  if (decodedMentions.size > 5000) decodedMentions.clear();
+  decodedMentions.set(href, decoded);
+  return decoded;
 }
 
 function plainTextOf(node: MdastNode): string {
@@ -268,6 +276,8 @@ function MentionAnchor({ href, children }: { href?: string; children?: ReactNode
   );
 }
 
+const PLAIN_PLUGINS = [remarkGfm];
+
 const MARKDOWN_COMPONENTS: Components = {
   a: MentionAnchor,
 };
@@ -302,7 +312,14 @@ export const NotesMarkdown = memo(function NotesMarkdown({
   onJumpAndPreview?: (id: string, preview: MentionPreview) => void;
   onExploreLine: (label: string, target: ProseExploreTarget) => void;
 }) {
-  const plugins = useMemo(() => [remarkGfm, remarkChessMentions(context)], [context]);
+  // Resolving chess mentions is the costly step, so it runs in a deferred (interruptible) render:
+  // on mount the plain Markdown paints first, and when a new mainline or new sidebar lines change
+  // every reply's context at once, React can yield to input between replies.
+  const deferredContext = useDeferredValue<ProsePositionContext | null>(context, null);
+  const plugins = useMemo(
+    () => (deferredContext ? [remarkGfm, remarkChessMentions(deferredContext)] : PLAIN_PLUGINS),
+    [deferredContext],
+  );
   const ctxValue = useMemo<MentionContextValue>(
     () => ({
       activePreviewId,
@@ -326,11 +343,17 @@ export const NotesMarkdown = memo(function NotesMarkdown({
     ],
   );
 
-  return (
-    <MentionContext.Provider value={ctxValue}>
+  // Parsing Markdown and resolving chess mentions is the expensive part, and it depends only on
+  // the text and its position context. Keeping the same element lets React skip the whole tree
+  // when hover/pin/on-board state changes; `MentionAnchor`s still update through context.
+  const rendered = useMemo(
+    () => (
       <Markdown remarkPlugins={plugins} components={MARKDOWN_COMPONENTS}>
         {markdown}
       </Markdown>
-    </MentionContext.Provider>
+    ),
+    [markdown, plugins],
   );
+
+  return <MentionContext.Provider value={ctxValue}>{rendered}</MentionContext.Provider>;
 });

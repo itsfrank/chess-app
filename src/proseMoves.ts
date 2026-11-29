@@ -190,6 +190,176 @@ function loadBoard(fen: string): Chess | null {
   }
 }
 
+/*
+ * Move resolution cache.
+ *
+ * Prose parsing tries every SAN token against many candidate positions (anchor, every mainline
+ * ply, every sidebar-line ply, with both sides to move), and nearly all of those attempts fail.
+ * Building a chess.js board and calling `move()` for each attempt made a single long reply cost
+ * hundreds of milliseconds. Results depend only on (FEN, SAN), so they are memoized here, and a
+ * per-FEN index of legal destination squares rejects impossible tokens without calling `move()`.
+ */
+const CACHE_LIMIT = 25_000;
+
+function remember<K, V>(cache: Map<K, V>, key: K, value: V): V {
+  if (cache.size >= CACHE_LIMIT) {
+    // Drop the oldest ~10% (Map preserves insertion order).
+    let drop = Math.ceil(CACHE_LIMIT / 10);
+    for (const k of cache.keys()) {
+      cache.delete(k);
+      if (--drop <= 0) break;
+    }
+  }
+  cache.set(key, value);
+  return value;
+}
+
+type MoveHit = {
+  from: Square;
+  to: Square;
+  san: string;
+  piece: PieceSymbol;
+  color: 'w' | 'b';
+  /** FEN after the move. */
+  after: string;
+};
+
+/** Legal destination squares in a position: any piece (`to`), and per piece letter (`Nf3`). */
+type LegalIndex = { tos: Set<string>; pieceTos: Set<string> };
+
+const normalizedFenCache = new Map<string, string | null>();
+const legalIndexCache = new Map<string, LegalIndex | null>();
+const moveCache = new Map<string, MoveHit | null>();
+const lineReplayCache = new Map<string, LineReplay>();
+
+/** chess.js-normalized FEN (or null when the FEN cannot be loaded at all). */
+function normalizeFen(fen: string): string | null {
+  const cached = normalizedFenCache.get(fen);
+  if (cached !== undefined) return cached;
+  return remember(normalizedFenCache, fen, loadBoard(fen)?.fen() ?? null);
+}
+
+const SAN_DEST = /([a-h][1-8])(?:=?[QRBNqrbn])?[+#]?[!?]*$/;
+const FILES = 'abcdefgh';
+const RANKS = '87654321';
+
+function legalIndex(fen: string): LegalIndex | null {
+  const cached = legalIndexCache.get(fen);
+  if (cached !== undefined) return cached;
+  const board = loadBoard(fen);
+  if (!board) return remember(legalIndexCache, fen, null);
+  const tos = new Set<string>();
+  const pieceTos = new Set<string>();
+  // chess.js's internal generator skips SAN (which plays every move to test for check and mate),
+  // several times cheaper than `moves()`. Fall back to SAN parsing if a release removes it.
+  const internal = (board as unknown as { _moves?: (options: { legal: boolean }) => unknown })
+    ._moves;
+  const raw = typeof internal === 'function' ? internal.call(board, { legal: true }) : null;
+  if (
+    Array.isArray(raw) &&
+    raw.every(
+      (m: { to?: unknown; piece?: unknown }) =>
+        typeof m.to === 'number' && typeof m.piece === 'string',
+    )
+  ) {
+    for (const move of raw as { to: number; piece: string }[]) {
+      // 0x88 square index → algebraic (castling moves already target the king's square).
+      const to = `${FILES[move.to & 15]}${RANKS[move.to >> 4]}`;
+      tos.add(to);
+      pieceTos.add(`${move.piece.toUpperCase()}${to}`);
+    }
+    return remember(legalIndexCache, fen, { tos, pieceTos });
+  }
+  for (const move of board.moves({ verbose: false }) as string[]) {
+    if (move.startsWith('O-O')) {
+      // Castling also parses from long algebraic (`e1g1`, `Ke1g1`), so index the king's target.
+      const rank = board.turn() === 'w' ? '1' : '8';
+      const to = `${move.startsWith('O-O-O') ? 'c' : 'g'}${rank}`;
+      tos.add(to);
+      pieceTos.add(`K${to}`);
+      continue;
+    }
+    const dest = SAN_DEST.exec(move)?.[1];
+    if (!dest) continue;
+    tos.add(dest);
+    pieceTos.add(`${/^[KQRBN]/.test(move) ? move[0] : 'P'}${dest}`);
+  }
+  return remember(legalIndexCache, fen, { tos, pieceTos });
+}
+
+/**
+ * Cheap, conservative legality check: false only when chess.js `move(san)` would certainly fail.
+ * chess.js (strict or permissive) always resolves a token to a move landing on the token's final
+ * square, and an uppercase leading piece letter restricts the moving piece type.
+ */
+function mightBeLegal(fen: string, san: string): boolean {
+  const index = legalIndex(fen);
+  if (!index) return false;
+  if (/^[O0]-[O0]/.test(san)) {
+    const rank = fenMoveInfo(fen).turn === 'w' ? '1' : '8';
+    return index.tos.has(`${/^[O0]-[O0]-[O0]/.test(san) ? 'c' : 'g'}${rank}`);
+  }
+  const dest = SAN_DEST.exec(san)?.[1];
+  if (!dest) return true;
+  if (!index.tos.has(dest)) return false;
+  return /^[KQRBN]/.test(san) ? index.pieceTos.has(`${san[0]}${dest}`) : true;
+}
+
+/** Memoized equivalent of `loadBoard(fen).move(san)`, returning null when illegal. */
+function tryMove(fen: string, san: string): MoveHit | null {
+  const key = `${fen}|${san}`;
+  const cached = moveCache.get(key);
+  if (cached !== undefined) return cached;
+  let hit: MoveHit | null = null;
+  if (mightBeLegal(fen, san)) {
+    const board = loadBoard(fen);
+    if (board) {
+      try {
+        const moved = board.move(san);
+        hit = {
+          from: moved.from,
+          to: moved.to,
+          san: moved.san,
+          piece: moved.piece,
+          color: moved.color,
+          after: board.fen(),
+        };
+      } catch {
+        hit = null;
+      }
+    }
+  }
+  return remember(moveCache, key, hit);
+}
+
+type LineReplay = {
+  /** `[base, after move 1, after move 2, …]`, stopping at the first illegal move. */
+  fens: readonly string[];
+  /** Canonical SAN of each move that was played (`fens.length - 1` entries). */
+  sans: readonly string[];
+};
+
+const EMPTY_REPLAY: LineReplay = { fens: [], sans: [] };
+
+/** Memoized replay of `moves` from `baseFen` (chess.js-normalized); unloadable bases are empty. */
+function replayLine(baseFen: string, moves: readonly string[]): LineReplay {
+  const key = `${baseFen}|${moves.join(' ')}`;
+  const cached = lineReplayCache.get(key);
+  if (cached) return cached;
+  let fen = normalizeFen(baseFen);
+  if (fen === null) return remember(lineReplayCache, key, EMPTY_REPLAY);
+  const fens: string[] = [fen];
+  const sans: string[] = [];
+  for (const san of moves) {
+    const hit = tryMove(fen, san);
+    if (!hit) break;
+    fen = hit.after;
+    fens.push(fen);
+    sans.push(hit.san);
+  }
+  return remember(lineReplayCache, key, { fens, sans });
+}
+
 /** Builds deduplicated static position snapshots from the anchor position, mainline plies, and sidebar lines. */
 export function buildPositionSnapshots(context: ProsePositionContext): PositionSnapshot[] {
   const byFen = new Map<string, PositionSnapshot>();
@@ -200,9 +370,8 @@ export function buildPositionSnapshots(context: ProsePositionContext): PositionS
     }
   };
 
-  const baseBoard = loadBoard(context.baseFen);
-  if (baseBoard) {
-    const norm = baseBoard.fen();
+  const norm = normalizeFen(context.baseFen);
+  if (norm !== null) {
     const info = fenMoveInfo(norm);
     add({
       fen: norm,
@@ -216,49 +385,28 @@ export function buildPositionSnapshots(context: ProsePositionContext): PositionS
   }
 
   if (context.startFen && context.moves && context.moves.length > 0) {
-    const game = loadBoard(context.startFen);
-    if (game) {
-      const startNorm = game.fen();
-      const startInfo = fenMoveInfo(startNorm);
+    const { fens } = replayLine(context.startFen, context.moves);
+    fens.forEach((fen, ply) => {
+      const info = fenMoveInfo(fen);
       add({
-        fen: startNorm,
-        moveNumber: startInfo.moveNumber,
-        turn: startInfo.turn,
-        baseFen: startNorm,
-        basePly: 0,
+        fen,
+        moveNumber: info.moveNumber,
+        turn: info.turn,
+        baseFen: fen,
+        basePly: ply,
         prefixMoves: [],
         priority: 2,
       });
-      const prefix: string[] = [];
-      for (let i = 0; i < context.moves.length; i++) {
-        try {
-          const moved = game.move(context.moves[i]!);
-          prefix.push(moved.san);
-          const fen = game.fen();
-          const info = fenMoveInfo(fen);
-          add({
-            fen,
-            moveNumber: info.moveNumber,
-            turn: info.turn,
-            baseFen: fen,
-            basePly: i + 1,
-            prefixMoves: [],
-            priority: 2,
-          });
-        } catch {
-          break;
-        }
-      }
-    }
+    });
   }
 
   for (const line of context.lines ?? []) {
-    const game = loadBoard(line.baseFen);
-    if (!game) continue;
-    const baseNorm = game.fen();
-    const prefix: string[] = [];
-    for (let i = 0; i < line.moves.length; i++) {
-      const fen = game.fen();
+    const { fens, sans } = replayLine(line.baseFen, line.moves);
+    if (fens.length === 0) continue;
+    const baseNorm = fens[0]!;
+    // One snapshot per position before each played move, plus the position where the line ends
+    // (or stops at its first illegal move).
+    fens.forEach((fen, i) => {
       const info = fenMoveInfo(fen);
       add({
         fen,
@@ -266,28 +414,10 @@ export function buildPositionSnapshots(context: ProsePositionContext): PositionS
         turn: info.turn,
         baseFen: baseNorm,
         basePly: line.basePly,
-        prefixMoves: [...prefix],
+        prefixMoves: sans.slice(0, i),
         lineId: line.id,
         priority: 3,
       });
-      try {
-        const moved = game.move(line.moves[i]!);
-        prefix.push(moved.san);
-      } catch {
-        break;
-      }
-    }
-    const endFen = game.fen();
-    const endInfo = fenMoveInfo(endFen);
-    add({
-      fen: endFen,
-      moveNumber: endInfo.moveNumber,
-      turn: endInfo.turn,
-      baseFen: baseNorm,
-      basePly: line.basePly,
-      prefixMoves: [...prefix],
-      lineId: line.id,
-      priority: 3,
     });
   }
 
@@ -320,26 +450,18 @@ function matchingSidebarLineId(
 ): { lineId: string; startStep: number } | null {
   for (const line of lines) {
     if (snap.lineId && line.id !== snap.lineId) continue;
-    const game = loadBoard(line.baseFen);
-    if (!game) continue;
-    for (let k = 0; k <= line.moves.length - playedMoves.length; k++) {
-      if (game.fen() === snap.fen) {
-        let matches = true;
-        for (let i = 0; i < playedMoves.length; i++) {
-          if (line.moves[k + i] !== playedMoves[i]) {
-            matches = false;
-            break;
-          }
-        }
-        if (matches) return { lineId: line.id, startStep: k + 1 };
-      }
-      if (k < line.moves.length) {
-        try {
-          game.move(line.moves[k]!);
-        } catch {
+    const { fens } = replayLine(line.baseFen, line.moves);
+    // `fens[k]` is the position before line move k; the replay stops at the first illegal move.
+    for (let k = 0; k <= line.moves.length - playedMoves.length && k < fens.length; k++) {
+      if (fens[k] !== snap.fen) continue;
+      let matches = true;
+      for (let i = 0; i < playedMoves.length; i++) {
+        if (line.moves[k + i] !== playedMoves[i]) {
+          matches = false;
           break;
         }
       }
+      if (matches) return { lineId: line.id, startStep: k + 1 };
     }
   }
   return null;
@@ -415,24 +537,17 @@ function trySingleMoveOnSnapshot(
       : [];
 
   for (const turn of order) {
-    const board =
-      turn === currentTurn ? loadBoard(snap.fen) : loadBoard(flipFenTurn(snap.fen, turn));
-    if (!board) continue;
-    try {
-      const moved = board.move(san);
-      const side: PlayerColor = turn === 'w' ? 'white' : 'black';
-      return {
-        from: moved.from,
-        to: moved.to,
-        san: moved.san,
-        piece: moved.piece,
-        side,
-        legalOnTurn: turn === currentTurn,
-        nextFen: board.fen(),
-      };
-    } catch {
-      // Try next turn.
-    }
+    const hit = tryMove(turn === currentTurn ? snap.fen : flipFenTurn(snap.fen, turn), san);
+    if (!hit) continue;
+    return {
+      from: hit.from,
+      to: hit.to,
+      san: hit.san,
+      piece: hit.piece,
+      side: turn === 'w' ? 'white' : 'black',
+      legalOnTurn: turn === currentTurn,
+      nextFen: hit.after,
+    };
   }
   return null;
 }
@@ -460,38 +575,35 @@ function tryAlternatingLineOnSnapshot(
     : [currentTurn];
 
   for (const startTurn of candidates) {
-    const startFen = startTurn === currentTurn ? snap.fen : flipFenTurn(snap.fen, startTurn);
-    const board = loadBoard(startFen);
-    if (!board) continue;
-
+    let fen = startTurn === currentTurn ? snap.fen : flipFenTurn(snap.fen, startTurn);
     const moves: string[] = [];
     const arrows: PreviewArrow[] = [];
     let ok = true;
 
     for (let i = 0; i < tokens.length; i++) {
       const tok = tokens[i]!;
-      const expectedTurn = board.turn();
+      const expectedTurn = fenMoveInfo(fen).turn;
       if (tok.sideHint && tok.sideHint !== expectedTurn) {
         ok = false;
         break;
       }
-      try {
-        const moved = board.move(tok.san);
-        const side: PlayerColor = expectedTurn === 'w' ? 'white' : 'black';
-        moves.push(moved.san);
-        arrows.push({
-          from: moved.from,
-          to: moved.to,
-          color: previewColorForSide(side),
-          side,
-          san: moved.san,
-          piece: moved.piece,
-          step: i + 1,
-        });
-      } catch {
+      const hit = tryMove(fen, tok.san);
+      if (!hit) {
         ok = false;
         break;
       }
+      const side: PlayerColor = expectedTurn === 'w' ? 'white' : 'black';
+      moves.push(hit.san);
+      arrows.push({
+        from: hit.from,
+        to: hit.to,
+        color: previewColorForSide(side),
+        side,
+        san: hit.san,
+        piece: hit.piece,
+        step: i + 1,
+      });
+      fen = hit.after;
     }
 
     if (ok && moves.length >= 2) {
@@ -499,7 +611,7 @@ function tryAlternatingLineOnSnapshot(
         moves,
         arrows,
         legalFromSnapTurn: startTurn === currentTurn,
-        endFen: board.fen(),
+        endFen: fen,
       };
     }
   }
@@ -539,28 +651,22 @@ function trySameSidePlanOnSnapshot(
     let ok = true;
 
     for (let i = 0; i < tokens.length; i++) {
-      const board = loadBoard(workingFen);
-      if (!board) {
+      const hit = tryMove(workingFen, tokens[i]!.san);
+      if (!hit) {
         ok = false;
         break;
       }
-      try {
-        const moved = board.move(tokens[i]!.san);
-        moves.push(moved.san);
-        arrows.push({
-          from: moved.from,
-          to: moved.to,
-          color,
-          side,
-          san: moved.san,
-          piece: moved.piece,
-          step: i + 1,
-        });
-        workingFen = flipFenTurn(board.fen(), sideTurn);
-      } catch {
-        ok = false;
-        break;
-      }
+      moves.push(hit.san);
+      arrows.push({
+        from: hit.from,
+        to: hit.to,
+        color,
+        side,
+        san: hit.san,
+        piece: hit.piece,
+        step: i + 1,
+      });
+      workingFen = flipFenTurn(hit.after, sideTurn);
     }
 
     if (ok && moves.length >= 2) {

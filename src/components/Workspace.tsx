@@ -18,7 +18,14 @@ import type {
 } from '../../shared/session';
 import { STANDARD_START_FEN } from '../../shared/session';
 import { analysisArrows } from '../analysis';
-import { capturedMaterial, gameResult, replayFrom, sanForMove, type Promotion } from '../chess';
+import {
+  capturedMaterial,
+  gameResult,
+  lastMoveOf,
+  replayFrom,
+  sanForMove,
+  type Promotion,
+} from '../chess';
 import { useAnalysis } from '../hooks/useAnalysis';
 import { useGameEvalChart } from '../hooks/useGameEvalChart';
 import { useSession } from '../hooks/useSession';
@@ -204,7 +211,7 @@ export function Workspace() {
       return undefined;
     }
     const review = evalChart.reviews[state.ply - 1];
-    const lastMove = shownGame.history({ verbose: true }).at(-1);
+    const lastMove = lastMoveOf(shownGame);
     if (!review || !lastMove) return undefined;
     const { quality, best } = review;
     const title =

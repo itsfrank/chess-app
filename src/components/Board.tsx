@@ -2,7 +2,7 @@ import { useRef, useState, type CSSProperties, type MouseEvent, type ReactNode }
 import type { Chess, PieceSymbol, Square } from 'chess.js';
 import { Chessboard, defaultPieces } from 'react-chessboard';
 import type { Annotation } from '../../shared/protocol';
-import { legalTargets, needsPromotion, squareCenter, type Promotion } from '../chess';
+import { lastMoveOf, legalTargets, needsPromotion, squareCenter, type Promotion } from '../chess';
 import type { PreviewArrow } from '../proseMoves';
 
 const PROMOTIONS: [Promotion, string][] = [
@@ -169,7 +169,7 @@ export function Board(props: {
   };
 
   const squareStyles: Record<string, CSSProperties> = {};
-  const lastMove = position.history({ verbose: true }).at(-1);
+  const lastMove = lastMoveOf(position);
   if (lastMove) squareStyles[lastMove.from] = squareStyles[lastMove.to] = LAST_MOVE;
   const hasAnyFocus =
     activeHighlight !== null ||

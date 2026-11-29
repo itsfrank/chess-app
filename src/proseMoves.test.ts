@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { Chess } from 'chess.js';
 import { STANDARD_START_FEN } from '../shared/session';
 import {
   BLACK_PREVIEW_COLOR,
@@ -293,6 +294,52 @@ describe('parseProseMentions', () => {
       moves: ['e4'],
       arrows: [{ from: 'e2', to: 'e4', color: WHITE_PREVIEW_COLOR, side: 'white', san: 'e4' }],
     });
+  });
+
+  it('resolves loose notation exactly as chess.js does', () => {
+    // Both sides can castle either way; knights on c3/f3, bishops facing off on c4/e6.
+    const fen = 'r3k2r/pppq1ppp/2npbn2/2b1p3/2B1P3/2NPBN2/PPPQ1PPP/R3K2R w KQkq - 4 8';
+    const expectations: [token: string, san: string | null][] = [
+      ['0-0', 'O-O'],
+      ['0-0-0', 'O-O-O'],
+      ['e1g1', 'O-O'], // long algebraic castling
+      ['Ncd5', 'Nd5'], // over-disambiguated
+      ['Be6', 'Bxe6'], // capture written without the x
+      ['Bf7', null], // blocked
+      ['Qh8', null],
+      ['Nge2', null], // no knight on g1
+    ];
+    for (const [token, san] of expectations) {
+      let viaChessJs: string | null;
+      try {
+        viaChessJs = new Chess(fen).move(token).san;
+      } catch {
+        viaChessJs = null;
+      }
+      expect(viaChessJs, token).toBe(san);
+      const mentions = parseProseMentions(`Consider ${token} here.`, fen);
+      expect(mentions.map(m => m.moves[0] ?? null)[0] ?? null, token).toBe(san);
+    }
+  });
+
+  it('returns identical results when the same prose is parsed again (cached moves)', () => {
+    const context: ProsePositionContext = {
+      baseFen: EXCHANGE_FEN,
+      basePly: 12,
+      lines: [
+        {
+          id: 'a',
+          baseFen: EXCHANGE_FEN,
+          basePly: 12,
+          moves: ['dxe5', 'dxe5', 'Qxd8', 'Rxd8', 'Bg5', 'Re8', 'Nd5'],
+        },
+      ],
+    };
+    const text = 'Main line is 7. dxe5 dxe5 8. Qxd8 Rxd8 9. Bg5 Re8, eyeing d5; or 7. d5 Nb8.';
+    const first = parseProseMentions(text, context, [], buildPositionSnapshots(context));
+    const second = parseProseMentions(text, context, [], buildPositionSnapshots(context));
+    expect(second).toEqual(first);
+    expect(first.find(m => m.kind === 'line')?.explore?.lineId).toBe('a');
   });
 
   it('builds single-move and multi-move two-player preview arrows from a FEN prefix', () => {

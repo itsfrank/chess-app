@@ -52,6 +52,20 @@ export function parseUciScore(
   };
 }
 
+const firstMoveSans = new Map<string, string>();
+
+/** SAN of `uci` in `fen` (memoized: each depth repeats the same first moves); throws if illegal. */
+function firstMoveSan(fen: string, uci: string): string {
+  const key = `${fen}|${uci}`;
+  let san = firstMoveSans.get(key);
+  if (san === undefined) {
+    san = new Chess(fen).move(uci).san;
+    if (firstMoveSans.size >= 4000) firstMoveSans.clear();
+    firstMoveSans.set(key, san);
+  }
+  return san;
+}
+
 /** Parses one fast MultiPV UCI `info` line (first PV move only) for background game review. */
 function parseFastPvInfo(
   line: string,
@@ -64,8 +78,7 @@ function parseFastPvInfo(
   const firstUci = pv.trim().split(/\s+/)[0];
   if (!firstUci) return undefined;
   try {
-    const board = new Chess(fen);
-    const san = board.move(firstUci).san;
+    const san = firstMoveSan(fen, firstUci);
     const sign = turn === 'w' ? 1 : -1;
     return {
       depth: Number(depth),
@@ -120,10 +133,18 @@ export function terminalAnalysis(board: Chess): Analysis {
   };
 }
 
+const cacheKeys = new Map<string, string>();
+
 /** 5-field FEN key (board, turn, castling, normalized ep, halfmove), omitting only fullmove. */
 export function engineCacheKey(fen: string): string {
-  const normalized = new Chess(fen).fen();
-  return normalized.split(' ').slice(0, 5).join(' ');
+  // Looked up for every game position on every engine update, so memoize the chess.js parse.
+  let key = cacheKeys.get(fen);
+  if (key === undefined) {
+    key = new Chess(fen).fen().split(' ').slice(0, 5).join(' ');
+    if (cacheKeys.size >= 4000) cacheKeys.clear();
+    cacheKeys.set(fen, key);
+  }
+  return key;
 }
 
 type ActiveSearch = {

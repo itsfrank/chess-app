@@ -68,7 +68,7 @@ type TimelineItem =
  * with per-turn base-position controls right beside each turn so users never have to scroll to
  * the top to reset the board or get hover feedback.
  */
-export function ConversationThread({
+export const ConversationThread = memo(function ConversationThread({
   messages,
   noteEntries,
   legacyNotes,
@@ -206,9 +206,9 @@ export function ConversationThread({
       )}
     </div>
   );
-}
+});
 
-function UserTurn({
+const UserTurn = memo(function UserTurn({
   message,
   isPendingReply,
   isOnBoard,
@@ -298,7 +298,7 @@ function UserTurn({
       )}
     </article>
   );
-}
+});
 
 const AgentReplyTurn = memo(function AgentReplyTurn({
   entry,

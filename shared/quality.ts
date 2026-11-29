@@ -80,6 +80,33 @@ export function reviewMove(
   return { quality, loss, before: was, after: is, best: before.best, accuracy: moveAccuracy(loss) };
 }
 
+type MoveFacts = { mover: PlayerColor; obvious: boolean };
+
+/** Recent games' per-move facts; reviews rerun on every engine update, the moves rarely change. */
+const factsCache = new Map<string, readonly MoveFacts[]>();
+
+/** Who played each move and whether it was obvious; throws on an illegal move like `move()`. */
+function moveFacts(startFen: string, moves: readonly string[]): readonly MoveFacts[] {
+  const key = `${startFen}|${moves.join(' ')}`;
+  const cached = factsCache.get(key);
+  if (cached) return cached;
+  const board = new Chess(startFen);
+  let captureSquare = '';
+  const facts = moves.map(san => {
+    const mover: PlayerColor = board.turn() === 'w' ? 'white' : 'black';
+    const move = board.move(san);
+    // Taking back, or taking a piece worth at least the one that takes, needs no finding.
+    const obvious =
+      !!move.captured &&
+      (move.to === captureSquare || PIECE_VALUE[move.captured] >= PIECE_VALUE[move.piece]);
+    captureSquare = move.captured ? move.to : '';
+    return { mover, obvious };
+  });
+  if (factsCache.size >= 8) factsCache.delete(factsCache.keys().next().value!);
+  factsCache.set(key, facts);
+  return facts;
+}
+
 /** A move that gives up more than this is an error, and never opening theory. */
 export const ERROR_LOSS = 5;
 
@@ -95,17 +122,10 @@ export function reviewGame(
   book = 0,
   startFen = STANDARD_START_FEN,
 ): GameReview {
-  const board = new Chess(startFen);
-  let captureSquare = '';
+  const facts = moveFacts(startFen, moves);
   let bookRemaining = book;
   const reviews = moves.map((san, index) => {
-    const mover: PlayerColor = board.turn() === 'w' ? 'white' : 'black';
-    const move = board.move(san);
-    // Taking back, or taking a piece worth at least the one that takes, needs no finding.
-    const obvious =
-      !!move.captured &&
-      (move.to === captureSquare || PIECE_VALUE[move.captured] >= PIECE_VALUE[move.piece]);
-    captureSquare = move.captured ? move.to : '';
+    const { mover, obvious } = facts[index]!;
     const [before, after] = [evals[index], evals[index + 1]];
     if (!before || !after) return undefined;
     const review = reviewMove(san, mover, before, after, obvious);

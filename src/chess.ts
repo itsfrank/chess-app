@@ -1,4 +1,4 @@
-import { Chess, type Square } from 'chess.js';
+import { Chess, type Move, type Square } from 'chess.js';
 import type { PlayerColor } from '../shared/protocol';
 
 export type Promotion = 'q' | 'r' | 'b' | 'n';
@@ -56,8 +56,28 @@ export function replay(moves: readonly string[]): Chess {
 /** The position reached by playing `moves` (SAN) from `startFen`. */
 export function replayFrom(startFen: string, moves: readonly string[]): Chess {
   const game = new Chess(startFen);
-  for (const san of moves) game.move(san);
+  let last: Move | undefined;
+  for (const san of moves) last = game.move(san);
+  if (last) lastMoves.set(game, last);
   return game;
+}
+
+const lastMoves = new WeakMap<Chess, Move | null>();
+
+/**
+ * The most recent move played on `game` (undefined at its starting position).
+ *
+ * `game.history({ verbose: true })` replays and re-validates the whole game, which is far too
+ * slow to call on every render of a long game, so the answer is cached per instance (and primed
+ * by `replayFrom`). Callers must treat `game` as immutable once they ask.
+ */
+export function lastMoveOf(game: Chess): Move | undefined {
+  let last = lastMoves.get(game);
+  if (last === undefined) {
+    last = game.history({ verbose: true }).at(-1) ?? null;
+    lastMoves.set(game, last);
+  }
+  return last ?? undefined;
 }
 
 /** Whose turn it is after `plies` half-moves from the starting position. */

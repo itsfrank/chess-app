@@ -4,15 +4,27 @@ import {
   capturedMaterial,
   gamePositions,
   gameResult,
+  lastMoveOf,
   legalTargets,
   needsPromotion,
   replay,
+  replayFrom,
   sanForMove,
   sideToMove,
   squareCenter,
 } from './chess';
 
 describe('board rules', () => {
+  it('knows the last move of a replayed or hand-played game', () => {
+    const start = new Chess().fen();
+    expect(lastMoveOf(replayFrom(start, []))).toBeUndefined();
+    const replayed = replayFrom(start, ['e4', 'e5', 'Nf3']);
+    expect(lastMoveOf(replayed)).toMatchObject({ from: 'g1', to: 'f3', san: 'Nf3' });
+    const played = new Chess(replayed.fen());
+    played.move('Nc6');
+    expect(lastMoveOf(played)).toMatchObject({ from: 'b8', to: 'c6', san: 'Nc6' });
+  });
+
   it('replays SAN history from the starting position', () => {
     expect(replay([]).fen()).toBe(new Chess().fen());
     expect(replay(['e4', 'e5', 'Nf3']).history()).toEqual(['e4', 'e5', 'Nf3']);

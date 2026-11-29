@@ -27,6 +27,65 @@ function sameAgentStatus(a: AgentStatus | null, b: AgentStatus | null): boolean 
   return a.state === b.state && a.message === b.message && a.updatedAt === b.updatedAt;
 }
 
+/** JSON of values already compared, so each retained object is serialized once rather than per snapshot. */
+const jsonCache = new WeakMap<object, string>();
+function jsonOf(value: object): string {
+  let json = jsonCache.get(value);
+  if (json === undefined) {
+    json = JSON.stringify(value);
+    jsonCache.set(value, json);
+  }
+  return json;
+}
+
+/** `prev` when it is structurally equal to `next` (so memoized children can bail out), else `next`. */
+function reuse<T>(prev: T, next: T): T {
+  if (prev === next) return prev;
+  if (prev === null || next === null || typeof prev !== 'object' || typeof next !== 'object') {
+    return next;
+  }
+  return jsonOf(prev) === jsonOf(next) ? prev : next;
+}
+
+/** Reuses unchanged items (by index) and the whole array when nothing changed. */
+function reuseItems<T extends object>(prev: readonly T[], next: T[]): T[] {
+  if (prev === next) return next;
+  let changed = prev.length !== next.length;
+  const merged = next.map((item, index) => {
+    const old = prev[index];
+    const kept = old === undefined ? item : reuse(old, item);
+    if (kept !== old) changed = true;
+    return kept;
+  });
+  return changed ? merged : (prev as T[]);
+}
+
+/**
+ * Every SSE push / HTTP response is a full `SessionState` parsed from JSON, so without this every
+ * message, reply and line would be a brand-new object on each navigation echo — defeating `memo`
+ * and forcing every reply's Markdown (and chess mention parsing) to run again.
+ */
+export function shareStructure(prev: SessionState | null, next: SessionState): SessionState {
+  if (!prev || prev.id !== next.id) return next;
+  return {
+    ...next,
+    moves: reuse(prev.moves, next.moves),
+    players: reuse(prev.players, next.players),
+    noteEntries: next.noteEntries && reuseItems(prev.noteEntries ?? [], next.noteEntries),
+    agentStatus: reuse(prev.agentStatus, next.agentStatus),
+    messages: next.messages && reuseItems(prev.messages ?? [], next.messages),
+    webhook: reuse(prev.webhook, next.webhook),
+    annotations: {
+      agent: reuse(prev.annotations.agent, next.annotations.agent),
+      user: reuse(prev.annotations.user, next.annotations.user),
+    },
+    lines: reuseItems(prev.lines, next.lines),
+    activeLine: reuse(prev.activeLine, next.activeLine),
+    anchor: reuse(prev.anchor, next.anchor),
+    userMoves: reuse(prev.userMoves, next.userMoves),
+  };
+}
+
 function applyOptimisticNav(base: SessionState, nav: PendingNav): SessionState {
   try {
     if (nav.kind === 'ply') {
@@ -167,25 +226,26 @@ export function useSession(): SessionController {
   }, []);
 
   const applySnapshot = useCallback(
-    (next: SessionState) => {
+    (incoming: SessionState) => {
       const prevServer = serverStateRef.current;
       // Ignore stale or duplicate snapshots (e.g. HTTP response matching an already-applied SSE push).
-      if (prevServer && prevServer.id === next.id) {
-        if (next.version < prevServer.version) return;
+      if (prevServer && prevServer.id === incoming.id) {
+        if (incoming.version < prevServer.version) return;
         if (
-          next.version === prevServer.version &&
-          next.seq === prevServer.seq &&
-          next.clients === prevServer.clients &&
-          sameAgentStatus(prevServer.agentStatus, next.agentStatus)
+          incoming.version === prevServer.version &&
+          incoming.seq === prevServer.seq &&
+          incoming.clients === prevServer.clients &&
+          sameAgentStatus(prevServer.agentStatus, incoming.agentStatus)
         ) {
           return;
         }
       }
 
-      upsertSummary(next);
+      upsertSummary(incoming);
       // Ignore late snapshots belonging to a previously selected session.
-      if (activeSessionIdRef.current !== next.id) return;
+      if (activeSessionIdRef.current !== incoming.id) return;
 
+      const next = shareStructure(stateRef.current ?? prevServer, incoming);
       serverStateRef.current = next;
       const pending = pendingNavRef.current;
       const displayed =
