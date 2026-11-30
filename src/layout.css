@@ -9,12 +9,14 @@ main {
   --pad-right: 44px;
   --moves: 0px;
   --companion-min: 480px;
+  /* Board size that fits the window height; also measured by the board-size grip. */
+  --board-tall: calc(100dvh - 176px);
   /* The board is as tall as the window allows, unless the companion would get too narrow
      or the user shrank it with the board-size grip (`--board-limit`). */
   --board: max(
     280px,
     min(
-      100dvh - 176px,
+      var(--board-tall),
       100vw - var(--moves) - var(--pad-left) - var(--gutter) - var(--pad-right) -
         var(--companion-min),
       var(--board-limit, 100vw)
@@ -649,10 +651,11 @@ main.agent {
 }
 @media (min-width: 860px) {
   main.agent.has-eval-chart {
+    --board-tall: calc(100dvh - 252px);
     --board: max(
       280px,
       min(
-        100dvh - 252px,
+        var(--board-tall),
         100vw - var(--moves) - var(--pad-left) - var(--gutter) - var(--pad-right) -
           var(--companion-min),
         var(--board-limit, 100vw)
@@ -660,10 +663,11 @@ main.agent {
     );
   }
   main.agent.has-eval-chart.has-sideline {
+    --board-tall: calc(100dvh - 296px);
     --board: max(
       260px,
       min(
-        100dvh - 296px,
+        var(--board-tall),
         100vw - var(--moves) - var(--pad-left) - var(--gutter) - var(--pad-right) -
           var(--companion-min),
         var(--board-limit, 100vw)
@@ -682,11 +686,13 @@ main.agent .workspace {
   main.agent.has-sidebar-width .workspace {
     grid-template-columns: auto var(--companion-min);
   }
-  /* A user-capped board hands all the leftover width to the sidebar. */
-  main.agent.has-board-limit .workspace {
-    grid-template-columns: auto minmax(var(--companion-min), 1fr);
-    justify-content: stretch;
-  }
+}
+.board-tall-probe {
+  position: absolute;
+  width: var(--board-tall);
+  height: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 .board-size-grip {
   position: absolute;
