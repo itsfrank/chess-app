@@ -20,6 +20,7 @@ import type {
 } from '../../shared/session';
 import { STANDARD_START_FEN } from '../../shared/session';
 import { analysisArrows } from '../analysis';
+import { externalAnalysisLinks, withMainlinePrefix, type MovePath } from '../analysisLinks';
 import {
   capturedMaterial,
   gameResult,
@@ -343,6 +344,44 @@ export function Workspace() {
   ]);
 
   const shownFen = shownGame.fen();
+
+  /**
+   * Start position + moves reaching the shown position, extended back through the mainline,
+   * for external analysis links. Called lazily when the Analyze menu opens.
+   */
+  const resolveShownPath = (): MovePath | null => {
+    if (activeOptimistic || !state) return null;
+    const mainline = { startFen: state.startFen, moves: state.moves };
+    if (activeLine && state.activeLine) {
+      return withMainlinePrefix(
+        activeLine.baseFen,
+        activeLine.moves.slice(0, state.activeLine.step),
+        mainline,
+      );
+    }
+    if (activeProseLine) {
+      return withMainlinePrefix(
+        activeProseLine.baseFen,
+        activeProseLine.moves.slice(0, activeProseLine.step),
+        mainline,
+      );
+    }
+    if (viewingQuiz && activeQuiz) {
+      if (quizLead) {
+        const moves =
+          quizStep <= 0
+            ? quizLead.moves.slice(0, quizLead.moves.length + quizStep)
+            : [...quizLead.moves, ...quizLineMoves.slice(0, quizStep)];
+        return withMainlinePrefix(quizLead.startFen, moves, mainline);
+      }
+      return withMainlinePrefix(
+        activeQuiz.baseFen,
+        quizLineMoves.slice(0, Math.max(0, quizStep)),
+        mainline,
+      );
+    }
+    return { startFen: state.startFen, moves: state.moves.slice(0, state.ply) };
+  };
   const flipped = state?.orientation === 'black';
   const result = gameResult(shownGame);
   const material = useMemo(() => capturedMaterial(shownGame), [shownGame]);
@@ -1547,7 +1586,7 @@ export function Workspace() {
             <div className="player">
               {seat(flipped ? 'white' : 'black')}
               <div className="board-top-right">
-                <OpenInMenu fen={shownFen} flipped={flipped} />
+                <OpenInMenu fen={shownFen} flipped={flipped} resolvePath={resolveShownPath} />
               </div>
             </div>
 
@@ -2204,7 +2243,16 @@ export function Workspace() {
   );
 }
 
-function OpenInMenu({ fen, flipped }: { fen: string; flipped: boolean }) {
+function OpenInMenu({
+  fen,
+  flipped,
+  resolvePath,
+}: {
+  fen: string;
+  flipped: boolean;
+  /** Moves leading to `fen`, so the external board can step back through them. */
+  resolvePath: () => MovePath | null;
+}) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
@@ -2224,8 +2272,8 @@ function OpenInMenu({ fen, flipped }: { fen: string; flipped: boolean }) {
     };
   }, [open]);
 
-  const chessComUrl = `https://www.chess.com/analysis?fen=${encodeURIComponent(fen)}&flip=${flipped ? 'true' : 'false'}`;
-  const lichessUrl = `https://lichess.org/analysis/${fen.trim().replace(/\s+/g, '_')}?color=${flipped ? 'black' : 'white'}`;
+  // Built only while the menu is open: resolving the path replays the line.
+  const links = open ? externalAnalysisLinks(fen, flipped, resolvePath()) : null;
 
   return (
     <div
@@ -2255,7 +2303,7 @@ function OpenInMenu({ fen, flipped }: { fen: string; flipped: boolean }) {
           <span className="open-in-menu-heading">Open analysis in</span>
           <a
             role="menuitem"
-            href={chessComUrl}
+            href={links?.chessCom}
             target="_blank"
             rel="noreferrer"
             onClick={() => setOpen(false)}
@@ -2265,7 +2313,7 @@ function OpenInMenu({ fen, flipped }: { fen: string; flipped: boolean }) {
           </a>
           <a
             role="menuitem"
-            href={lichessUrl}
+            href={links?.lichess}
             target="_blank"
             rel="noreferrer"
             onClick={() => setOpen(false)}
