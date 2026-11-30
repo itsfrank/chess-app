@@ -1,16 +1,32 @@
-import { useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import type { Chess, PieceSymbol, Square } from 'chess.js';
 import { Chessboard, defaultPieces } from 'react-chessboard';
 import type { Annotation } from '../../shared/protocol';
-import { lastMoveOf, legalTargets, needsPromotion, squareCenter, type Promotion } from '../chess';
+import {
+  lastMoveOf,
+  legalTargets,
+  needsPromotion,
+  pendingPromotionFen,
+  promotionPickerLayout,
+  squareCenter,
+  type Promotion,
+} from '../chess';
 import type { PreviewArrow } from '../proseMoves';
 
-const PROMOTIONS: [Promotion, string][] = [
-  ['q', 'Queen'],
-  ['r', 'Rook'],
-  ['b', 'Bishop'],
-  ['n', 'Knight'],
-];
+const PROMOTION_NAMES: Record<Promotion, string> = {
+  q: 'Queen',
+  r: 'Rook',
+  b: 'Bishop',
+  n: 'Knight',
+};
 const LAST_MOVE: CSSProperties = { backgroundImage: 'linear-gradient(#d6aa3c61, #d6aa3c61)' };
 const SELECTED_SQUARE = 'linear-gradient(#d6aa3c88, #d6aa3c88)';
 const MOVE_DOT = 'radial-gradient(circle closest-side, rgba(0, 0, 0, 0.18) 31%, transparent 33%)';
@@ -136,6 +152,27 @@ export function Board(props: {
   const activeAnchor = annotateMode && annotateAnchor?.fen === fen ? annotateAnchor.square : null;
   const promoting = selection?.to !== undefined;
   const targets = selection && !promoting ? legalTargets(position, selection.from) : [];
+  // While choosing, show the pawn already on the promotion square (Chess.com style).
+  const shownFen =
+    selection?.to !== undefined ? pendingPromotionFen(position, selection.from, selection.to) : fen;
+  const promotionColor = position.turn();
+
+  const cancelPromotion = () => setSelection(null);
+  const choosePromotion = (piece: Promotion) => {
+    if (!selection?.to) return;
+    const { from, to } = selection;
+    setSelection(null);
+    onMove(from, to, piece);
+  };
+
+  useEffect(() => {
+    if (!promoting) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') setSelection(null);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [promoting]);
 
   const move = (from: Square, to: Square) => {
     if (!interactive || promoting || annotateMode) return false;
@@ -171,7 +208,9 @@ export function Board(props: {
   };
 
   const squareStyles: Record<string, CSSProperties> = {};
-  const lastMove = lastMoveOf(position);
+  const lastMove = selection?.to
+    ? { from: selection.from, to: selection.to }
+    : lastMoveOf(position);
   if (lastMove) squareStyles[lastMove.from] = squareStyles[lastMove.to] = LAST_MOVE;
   const hasAnyFocus =
     activeHighlight !== null ||
@@ -247,7 +286,7 @@ export function Board(props: {
       backgroundImage: prevBg ? `${indicator}, ${prevBg}` : indicator,
     };
   }
-  if (selection) {
+  if (selection && !promoting) {
     const prevBg = squareStyles[selection.from]?.backgroundImage;
     squareStyles[selection.from] = {
       ...squareStyles[selection.from],
@@ -275,7 +314,7 @@ export function Board(props: {
           <Chessboard
             options={{
               id: props.id ?? 'session-board',
-              position: fen,
+              position: shownFen,
               boardOrientation: flipped ? 'black' : 'white',
               animationDurationInMs: 85,
               allowDrawingArrows: false,
@@ -328,26 +367,108 @@ export function Board(props: {
             flipped={flipped}
           />
           {props.resizeHandle}
+          {selection?.to && (
+            <PromotionPicker
+              square={selection.to}
+              color={promotionColor}
+              flipped={flipped}
+              onChoose={choosePromotion}
+              onCancel={cancelPromotion}
+            />
+          )}
         </div>
       </div>
-      {selection?.to && (
-        <div className="promotion" role="group" aria-label="Choose promotion piece">
-          <strong>Promote to</strong>
-          {PROMOTIONS.map(([piece, name]) => (
+    </>
+  );
+}
+
+/**
+ * Chess.com-style promotion picker drawn over the board: a column of pieces on the promotion
+ * file (queen nearest the square) plus a cancel cell, over a dimmed board that also cancels.
+ */
+function PromotionPicker({
+  square,
+  color,
+  flipped,
+  onChoose,
+  onCancel,
+}: {
+  square: Square;
+  color: 'w' | 'b';
+  flipped: boolean;
+  onChoose: (piece: Promotion) => void;
+  onCancel: () => void;
+}) {
+  const { col, pieces, cancelTop } = promotionPickerLayout(square, flipped);
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  useEffect(() => buttons.current[0]?.focus(), []);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const key = event.key.toLowerCase();
+    const direct = pieces.find(({ piece }) => piece === key);
+    if (direct) {
+      event.preventDefault();
+      onChoose(direct.piece);
+      return;
+    }
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const current = buttons.current.findIndex(button => button === document.activeElement);
+    const towardCenter = pieces[1]!.row > pieces[0]!.row ? 'ArrowDown' : 'ArrowUp';
+    const step = event.key === towardCenter ? 1 : -1;
+    const next = (Math.max(0, current) + step + pieces.length) % pieces.length;
+    buttons.current[next]?.focus();
+  };
+
+  return (
+    // Keep board-level handlers (e.g. clearing user annotations on click) out of the picker.
+    <div className="promotion-layer" onMouseDown={event => event.stopPropagation()}>
+      <button
+        type="button"
+        className="promotion-scrim"
+        aria-label="Cancel promotion"
+        tabIndex={-1}
+        onClick={onCancel}
+      />
+      <div
+        className="promotion-picker"
+        role="dialog"
+        aria-label="Choose promotion piece"
+        style={{ left: `${col * 12.5}%` }}
+        onKeyDown={handleKeyDown}
+      >
+        {pieces.map(({ piece, row }, index) => {
+          const Piece =
+            defaultPieces[`${color}${piece.toUpperCase()}` as keyof typeof defaultPieces];
+          return (
             <button
               key={piece}
-              onClick={() => {
-                setSelection(null);
-                onMove(selection.from, selection.to!, piece);
+              ref={el => {
+                buttons.current[index] = el;
               }}
+              type="button"
+              className="promotion-choice"
+              style={{ top: `${row * 12.5}%` }}
+              aria-label={`Promote to ${PROMOTION_NAMES[piece]}`}
+              title={`${PROMOTION_NAMES[piece]} (${piece.toUpperCase()})`}
+              onClick={() => onChoose(piece)}
             >
-              {name}
+              {Piece?.({ svgStyle: { width: '86%', height: '86%' } })}
             </button>
-          ))}
-          <button onClick={() => setSelection(null)}>Cancel</button>
-        </div>
-      )}
-    </>
+          );
+        })}
+        <button
+          type="button"
+          className="promotion-cancel"
+          style={{ top: `${cancelTop * 12.5}%` }}
+          aria-label="Cancel promotion"
+          title="Cancel (Esc)"
+          onClick={onCancel}
+        >
+          ×
+        </button>
+      </div>
+    </div>
   );
 }
 

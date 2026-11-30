@@ -82,7 +82,6 @@ main.moves-open {
 }
 .player,
 .board-alert,
-.promotion,
 .spar-bar,
 .sideline-bar,
 .board-toolbar,
@@ -106,7 +105,6 @@ main.moves-open {
 .board-wrap {
   width: var(--board);
 }
-.promotion,
 .board-alert {
   padding: 4px 0 8px;
 }

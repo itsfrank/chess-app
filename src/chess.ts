@@ -93,6 +93,40 @@ export function needsPromotion(game: Chess, from: Square, to: Square): boolean {
     .some(move => move.to === to && !!move.promotion);
 }
 
+/** Chess.com's picker order, nearest the promotion square first. */
+export const PROMOTION_ORDER: readonly Promotion[] = ['q', 'n', 'r', 'b'];
+
+/**
+ * Where the on-board promotion picker sits, in board-grid units (0–7 from the top-left of the
+ * displayed board): one column on the promotion file, pieces running from the promotion square
+ * toward the middle, then a half-height cancel cell. `cancelTop` is in rows (may be fractional).
+ */
+export function promotionPickerLayout(
+  square: Square,
+  flipped: boolean,
+): { col: number; pieces: { piece: Promotion; row: number }[]; cancelTop: number } {
+  const file = square.charCodeAt(0) - 97;
+  const rank = Number(square[1]) - 1;
+  const col = flipped ? 7 - file : file;
+  const row = flipped ? rank : 7 - rank;
+  const down = row < 4;
+  const pieces = PROMOTION_ORDER.map((piece, i) => ({ piece, row: down ? row + i : row - i }));
+  return { col, pieces, cancelTop: down ? row + 4 : row - 3.5 };
+}
+
+/**
+ * The position shown while a promotion is being chosen: the pawn moved onto the promotion
+ * square (replacing any captured piece), so it doesn't snap back under the picker.
+ */
+export function pendingPromotionFen(game: Chess, from: Square, to: Square): string {
+  const preview = new Chess(game.fen());
+  const pawn = preview.remove(from);
+  if (!pawn) return game.fen();
+  preview.remove(to);
+  preview.put(pawn, to);
+  return preview.fen();
+}
+
 /** SAN for the move if it is legal in `game`, which is left untouched; otherwise null. */
 export function sanForMove(
   game: Chess,
