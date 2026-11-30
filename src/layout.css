@@ -673,7 +673,7 @@ main.agent .workspace {
 }
 @media (min-width: 860px) {
   main.agent.has-sidebar-width {
-    --companion-min: min(var(--sidebar-width), max(280px, 100vw - 380px));
+    --companion-min: min(var(--sidebar-width), max(280px, 100vw - 390px));
   }
   main.agent.has-sidebar-width .workspace {
     grid-template-columns: auto var(--companion-min);

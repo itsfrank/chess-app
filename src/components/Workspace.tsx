@@ -81,27 +81,25 @@ function boardAnchorKey(state: {
 }
 const SIDEBAR_STORAGE_KEY = 'chess-app.sidebarWidth';
 const MIN_SIDEBAR_WIDTH = 280;
-const MAX_SIDEBAR_WIDTH = 820;
+/** Space kept for the board column; matches `100vw - 390px` in layout.css (minimum board plus its padding). */
+const BOARD_RESERVE = 390;
 
 function readSavedSidebarWidth(): number | null {
   try {
     const raw = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
     if (!raw) return null;
     const parsed = Number(raw);
-    return Number.isFinite(parsed) && parsed >= MIN_SIDEBAR_WIDTH && parsed <= MAX_SIDEBAR_WIDTH
-      ? Math.round(parsed)
-      : null;
+    // No upper bound here: CSS caps the column to the current window.
+    return Number.isFinite(parsed) && parsed >= MIN_SIDEBAR_WIDTH ? Math.round(parsed) : null;
   } catch {
     return null;
   }
 }
 
+/** The sidebar may grow until the board reaches its minimum size; only the window limits it. */
 function clampSidebarWidth(width: number): number {
-  const viewportMax =
-    typeof window !== 'undefined'
-      ? Math.max(MIN_SIDEBAR_WIDTH, window.innerWidth - 380)
-      : MAX_SIDEBAR_WIDTH;
-  return Math.round(Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, viewportMax, width)));
+  const viewportMax = Math.max(MIN_SIDEBAR_WIDTH, window.innerWidth - BOARD_RESERVE);
+  return Math.round(Math.max(MIN_SIDEBAR_WIDTH, Math.min(viewportMax, width)));
 }
 
 /**
