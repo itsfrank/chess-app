@@ -1,17 +1,30 @@
 import { describe, expect, it } from 'vitest';
 import { Chess } from 'chess.js';
 import {
+  capturedMaterial,
   gamePositions,
   gameResult,
+  lastMoveOf,
   legalTargets,
   needsPromotion,
   replay,
+  replayFrom,
   sanForMove,
   sideToMove,
   squareCenter,
 } from './chess';
 
 describe('board rules', () => {
+  it('knows the last move of a replayed or hand-played game', () => {
+    const start = new Chess().fen();
+    expect(lastMoveOf(replayFrom(start, []))).toBeUndefined();
+    const replayed = replayFrom(start, ['e4', 'e5', 'Nf3']);
+    expect(lastMoveOf(replayed)).toMatchObject({ from: 'g1', to: 'f3', san: 'Nf3' });
+    const played = new Chess(replayed.fen());
+    played.move('Nc6');
+    expect(lastMoveOf(played)).toMatchObject({ from: 'b8', to: 'c6', san: 'Nc6' });
+  });
+
   it('replays SAN history from the starting position', () => {
     expect(replay([]).fen()).toBe(new Chess().fen());
     expect(replay(['e4', 'e5', 'Nf3']).history()).toEqual(['e4', 'e5', 'Nf3']);
@@ -64,5 +77,39 @@ describe('game positions', () => {
     expect(positions.get(replay(['e4', 'e5']).fen())).toEqual({ ply: 2, label: '1… e5' });
     expect(positions.get(replay(['e4', 'e5', 'Nf3']).fen())).toEqual({ ply: 3, label: '2. Nf3' });
     expect(positions.size).toBe(4);
+  });
+});
+
+describe('capturedMaterial', () => {
+  it('returns empty captures and zero advantage at the start', () => {
+    expect(capturedMaterial(new Chess())).toEqual({
+      white: { pieces: [], advantage: 0 },
+      black: { pieces: [], advantage: 0 },
+    });
+  });
+
+  it('tracks captured pieces in pawn-to-queen order and computes material advantage', () => {
+    const equal = replay(['e4', 'd5', 'exd5', 'Qxd5']);
+    expect(capturedMaterial(equal)).toEqual({
+      white: { pieces: ['p'], advantage: 0 },
+      black: { pieces: ['p'], advantage: 0 },
+    });
+
+    // Black is missing a pawn, a knight, and the queen; White is intact.
+    const whiteUp = new Chess('r1b1kbnr/ppp1pppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
+    expect(capturedMaterial(whiteUp)).toEqual({
+      white: { pieces: ['p', 'n', 'q'], advantage: 13 },
+      black: { pieces: [], advantage: 0 },
+    });
+  });
+
+  it('handles promotions without negative counts', () => {
+    // White promoted a pawn into a second queen; Black is otherwise equal.
+    const promoted = new Chess('rnbqkbnr/pppppppp/8/8/8/8/1PPPPPPP/RNBQKBNR w KQkq - 0 1');
+    promoted.put({ type: 'q', color: 'w' }, 'a5');
+    expect(capturedMaterial(promoted)).toEqual({
+      white: { pieces: [], advantage: 8 },
+      black: { pieces: ['p'], advantage: 0 },
+    });
   });
 });

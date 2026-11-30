@@ -1,70 +1,36 @@
-import { Activity, useCallback, useMemo, useState } from 'react';
-import { App } from './App';
-import { GamesScreen } from './components/Games';
-import { RepertoireScreen } from './components/Repertoire';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { onSessionExpired } from './api';
 import { SettingsDialog } from './components/Settings';
-import { SettingsContext, useSettingsLoader } from './settings';
+import { Workspace } from './components/Workspace';
+import { AppContext, useAppLoader } from './settings';
 
-type Mode = 'board' | 'games' | 'repertoire';
-const MODES: [Mode, string][] = [
-  ['board', 'Board'],
-  ['games', 'My games'],
-  ['repertoire', 'Repertoire'],
-];
-const MODE_KEY = 'chess-app.mode';
-
-/**
- * Switches between the board with its companion, the user's chess.com games,
- * and the repertoire screen, and holds the settings they share.
- */
+/** Root shell: loads identity & per-user settings, renders the live Workspace and modals. */
 export function Root() {
-  const [mode, setMode] = useState<Mode>(() => {
-    const stored = localStorage.getItem(MODE_KEY);
-    return MODES.find(([name]) => name === stored)?.[0] ?? 'board';
-  });
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const closeSettings = useCallback(() => setSettingsOpen(false), []);
-  const openSettings = useCallback(() => setSettingsOpen(true), []);
-  const loaded = useSettingsLoader();
-  const settings = useMemo(
-    () => loaded && { ...loaded, open: openSettings },
-    [loaded, openSettings],
-  );
-  // The screens read the settings as they mount, so they wait for them.
-  if (!settings) return null;
+  const [sessionExpired, setSessionExpired] = useState(false);
 
-  const modeSwitch = (
-    <nav className="mode-switch" aria-label="Mode">
-      {MODES.map(([name, title]) => (
-        <button
-          key={name}
-          aria-current={mode === name ? 'page' : undefined}
-          onClick={() => {
-            localStorage.setItem(MODE_KEY, name);
-            setMode(name);
-          }}
-        >
-          {title}
-        </button>
-      ))}
-      <button aria-haspopup="dialog" onClick={openSettings}>
-        Settings
-      </button>
-    </nav>
-  );
-  // The hidden screen keeps its state (the game, the conversation) but not its key handlers.
+  useEffect(() => onSessionExpired(() => setSessionExpired(true)), []);
+
+  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const loaded = useAppLoader();
+
+  const ctx = useMemo(() => loaded && { ...loaded, openSettings }, [loaded, openSettings]);
+
+  if (!ctx) return null;
+
   return (
-    <SettingsContext value={settings}>
-      <Activity mode={mode === 'board' ? 'visible' : 'hidden'}>
-        <App modeSwitch={modeSwitch} />
-      </Activity>
-      <Activity mode={mode === 'games' ? 'visible' : 'hidden'}>
-        <GamesScreen modeSwitch={modeSwitch} />
-      </Activity>
-      <Activity mode={mode === 'repertoire' ? 'visible' : 'hidden'}>
-        <RepertoireScreen modeSwitch={modeSwitch} />
-      </Activity>
+    <AppContext value={ctx}>
+      {sessionExpired && (
+        <div className="session-expired-banner" role="alert">
+          <span>Session expired — reload to sign in again.</span>
+          <button type="button" onClick={() => window.location.reload()}>
+            Reload
+          </button>
+        </div>
+      )}
+      <Workspace />
       {settingsOpen && <SettingsDialog onClose={closeSettings} />}
-    </SettingsContext>
+    </AppContext>
   );
 }

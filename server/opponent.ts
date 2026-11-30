@@ -1,27 +1,120 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { createInterface } from 'node:readline';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { OPPONENT_ELOS, type OpponentMove } from '../shared/protocol.ts';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { Chess } from 'chess.js';
+import { OPPONENT_ELOS, type OpponentMoveResponse, type PlayerColor } from '../shared/protocol.ts';
+import { STANDARD_START_FEN } from '../shared/session.ts';
 import { MAIA_DIR } from './config.ts';
 import { HttpError } from './http.ts';
-import { parsePlayerColor, replaySnapshot } from './snapshot.ts';
 
 const START_TIMEOUT_MS = 30_000;
 const MOVE_TIMEOUT_MS = 15_000;
 const MAX_PENDING = 8;
 
-/** Validates an opponent request: a live game in which it is the engine's turn. */
-export function opponentPosition(input: unknown) {
-  const { board, uci } = replaySnapshot(input);
-  const { elo, playerColor } = input as { elo?: unknown; playerColor?: unknown };
-  if (!(OPPONENT_ELOS as readonly unknown[]).includes(elo)) {
+type ResolvedMaiaPaths = {
+  executable: string;
+  hfHome?: string;
+};
+
+/**
+ * Discovers a locally installed `maia3-uci` binary and HuggingFace cache without spawning a child
+ * process. Supports `MAIA3_PATH`, `<DATA_DIR>/maia3-spike`, and `~/.local/share/chess-app/maia3-spike`.
+ */
+export function resolveMaiaPaths(): ResolvedMaiaPaths | null {
+  if (process.env.MAIA3_PATH) {
+    if (!existsSync(process.env.MAIA3_PATH)) return null;
+    const hfHome =
+      process.env.HF_HOME || join(dirname(dirname(dirname(process.env.MAIA3_PATH))), 'huggingface');
+    return {
+      executable: process.env.MAIA3_PATH,
+      ...(existsSync(hfHome) ? { hfHome } : {}),
+    };
+  }
+
+  const candidateDirs = [MAIA_DIR, join(homedir(), '.local/share/chess-app/maia3-spike')];
+  for (const dir of candidateDirs) {
+    const bin = join(dir, 'venv/bin/maia3-uci');
+    if (existsSync(bin)) {
+      const cache = join(dir, 'huggingface');
+      return {
+        executable: bin,
+        ...(existsSync(cache) ? { hfHome: cache } : {}),
+      };
+    }
+  }
+  return null;
+}
+
+export type ValidatedOpponentPosition = {
+  board: Chess;
+  startFen: string;
+  uciMoves: string[];
+  elo: number;
+};
+
+/** Validates an opponent move request: legal replay, valid Elo, live game, and engine's turn. */
+export function parseOpponentRequest(input: unknown): ValidatedOpponentPosition {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new HttpError(400, 'Opponent request must be a JSON object');
+  }
+  const body = input as Record<string, unknown>;
+  const elo = body.elo;
+  if (typeof elo !== 'number' || !(OPPONENT_ELOS as readonly number[]).includes(elo)) {
     throw new HttpError(400, 'Choose a supported opponent rating');
   }
-  const human = parsePlayerColor(playerColor) === 'white' ? 'w' : 'b';
-  if (board.isGameOver()) throw new HttpError(400, 'The game has ended');
-  if (board.turn() === human) throw new HttpError(400, 'It is your turn');
-  return { board, moves: uci, elo: elo as number };
+  const playerColor = body.playerColor;
+  if (playerColor !== 'white' && playerColor !== 'black') {
+    throw new HttpError(400, 'playerColor must be "white" or "black"');
+  }
+  if (!Array.isArray(body.moves) || body.moves.some(m => typeof m !== 'string')) {
+    throw new HttpError(400, 'moves must be an array of SAN/UCI strings');
+  }
+  if (typeof body.fen !== 'string' || !body.fen.trim()) {
+    throw new HttpError(400, 'fen must be a non-empty string');
+  }
+
+  let startFen = STANDARD_START_FEN;
+  if (body.startFen !== undefined) {
+    if (typeof body.startFen !== 'string') throw new HttpError(400, 'startFen must be a string');
+    try {
+      startFen = new Chess(body.startFen).fen();
+    } catch {
+      throw new HttpError(400, 'Invalid startFen');
+    }
+  }
+
+  let expectedFen: string;
+  try {
+    expectedFen = new Chess(body.fen).fen();
+  } catch {
+    throw new HttpError(400, 'Invalid fen');
+  }
+
+  const board = new Chess(startFen);
+  const uciMoves: string[] = [];
+  for (const rawMove of body.moves as string[]) {
+    try {
+      const played = board.move(rawMove);
+      uciMoves.push(`${played.from}${played.to}${played.promotion ?? ''}`);
+    } catch {
+      throw new HttpError(400, `Illegal move in opponent history: ${rawMove}`);
+    }
+  }
+
+  if (board.fen() !== expectedFen) {
+    throw new HttpError(400, 'Replayed moves do not match provided fen');
+  }
+  if (board.isGameOver()) {
+    throw new HttpError(400, 'The game has ended');
+  }
+  const humanTurn = (playerColor as PlayerColor) === 'white' ? 'w' : 'b';
+  if (board.turn() === humanTurn) {
+    throw new HttpError(400, 'It is your turn');
+  }
+
+  return { board, startFen, uciMoves, elo };
 }
 
 type Waiting = {
@@ -31,8 +124,8 @@ type Waiting = {
 };
 
 /**
- * One persistent Maia3 UCI subprocess (loading the model is slow), started on
- * first use and restarted after any failure. Requests are served one at a time.
+ * Persistent single-threaded Maia3-5M UCI subprocess started on first use and restarted after
+ * any failure. Supports both standard startpos and arbitrary custom starting FENs.
  */
 export class MaiaOpponent {
   private child?: ChildProcessWithoutNullStreams;
@@ -42,14 +135,24 @@ export class MaiaOpponent {
   private ready = false;
   private lastError = '';
 
-  async move(input: unknown, signal?: AbortSignal): Promise<OpponentMove> {
-    const position = opponentPosition(input);
-    if (this.pending >= MAX_PENDING)
+  isAvailable(): boolean {
+    return resolveMaiaPaths() !== null;
+  }
+
+  async move(input: unknown, signal?: AbortSignal): Promise<OpponentMoveResponse> {
+    const position = parseOpponentRequest(input);
+    if (!this.isAvailable()) {
+      throw new HttpError(503, 'Maia3 is not installed on this server.', 'MAIA_UNAVAILABLE');
+    }
+    if (this.pending >= MAX_PENDING) {
       throw new HttpError(503, 'Maia3 is busy. Please retry shortly.');
+    }
+
     this.pending++;
     const checkCancelled = () => {
       if (signal?.aborted) throw new Error('Opponent request cancelled');
     };
+
     const run = this.tail.then(async () => {
       checkCancelled();
       await this.start();
@@ -57,9 +160,12 @@ export class MaiaOpponent {
       this.send(`setoption name Elo value ${position.elo}`);
       this.send('setoption name Temperature value 1');
       this.send('setoption name TopP value 1');
-      this.send(
-        `position startpos${position.moves.length ? ' moves ' + position.moves.join(' ') : ''}`,
-      );
+      const posPrefix =
+        position.startFen === STANDARD_START_FEN
+          ? 'position startpos'
+          : `position fen ${position.startFen}`;
+      const movesSuffix = position.uciMoves.length ? ` moves ${position.uciMoves.join(' ')}` : '';
+      this.send(`${posPrefix}${movesSuffix}`);
       const reply = await this.wait(
         'go nodes 1',
         line => line.startsWith('bestmove '),
@@ -67,9 +173,18 @@ export class MaiaOpponent {
       );
       checkCancelled();
       const uci = reply.split(/\s+/)[1];
-      const move = position.board.move(uci);
-      return { move: uci, san: move.san, fen: position.board.fen() };
+      if (!uci || uci === '0000' || uci === '(none)') {
+        throw new Error('Maia3 did not return a legal move.');
+      }
+      const played = position.board.move(uci);
+      return {
+        move: uci,
+        san: played.san,
+        fen: position.board.fen(),
+        engine: 'maia3' as const,
+      };
     });
+
     this.tail = run.catch(() => {});
     try {
       return await run;
@@ -86,10 +201,9 @@ export class MaiaOpponent {
   }
 
   private send(line: string) {
-    this.child!.stdin.write(line + '\n');
+    this.child!.stdin.write(`${line}\n`);
   }
 
-  /** Sends `command` and resolves with the first output line that `accept` matches. */
   private wait(command: string, accept: (line: string) => boolean, milliseconds: number) {
     return new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -114,14 +228,24 @@ export class MaiaOpponent {
 
   private async start() {
     if (this.ready) return;
-    const local = join(MAIA_DIR, 'venv/bin/maia3-uci');
-    const executable = process.env.MAIA3_PATH || (existsSync(local) ? local : 'maia3-uci');
-    const cache = join(MAIA_DIR, 'huggingface');
-    // One thread each keeps Maia3 from oversubscribing the CPU on shared hosts.
+    const resolved = resolveMaiaPaths();
+    if (!resolved) {
+      throw new HttpError(503, 'Maia3 is not installed on this server.', 'MAIA_UNAVAILABLE');
+    }
     const env: NodeJS.ProcessEnv = { ...process.env, OMP_NUM_THREADS: '1', MKL_NUM_THREADS: '1' };
-    if (!env.HF_HOME && existsSync(cache)) env.HF_HOME = cache;
-    const args = ['--model', 'maia3-5m', '--device', 'cpu', '--no-use-amp', '--use-uci-history'];
-    const child = spawn(executable, [...args, '--local-files-only', '--multipv', '1'], { env });
+    if (!env.HF_HOME && resolved.hfHome) env.HF_HOME = resolved.hfHome;
+    const args = [
+      '--model',
+      'maia3-5m',
+      '--device',
+      'cpu',
+      '--no-use-amp',
+      '--use-uci-history',
+      '--local-files-only',
+      '--multipv',
+      '1',
+    ];
+    const child = spawn(resolved.executable, args, { env });
     this.child = child;
     this.lastError = '';
 

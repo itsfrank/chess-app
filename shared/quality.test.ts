@@ -1,107 +1,82 @@
-import { expect, it } from 'vitest';
-import type { PositionEval } from './protocol.ts';
+import { describe, expect, it } from 'vitest';
+import type { PlayerColor, PositionEval } from './protocol.ts';
 import { reviewGame, reviewMove, winChance } from './quality.ts';
 
-const cp = (value: number, best: string | null = 'x'): PositionEval => ({
+const cp = (value: number, best: string | null = 'e4', second?: number): PositionEval => ({
   evaluation: { type: 'cp', value },
   best,
-  depth: 16,
+  ...(second !== undefined ? { second: { type: 'cp', value: second } } : {}),
 });
 
-it('turns scores into winning chances from White’s side', () => {
-  expect(winChance({ type: 'cp', value: 0 })).toBe(50);
-  expect(winChance({ type: 'cp', value: 100 })).toBeCloseTo(59.1, 1);
-  expect(winChance({ type: 'cp', value: -100 })).toBeCloseTo(40.9, 1);
-  expect(winChance({ type: 'mate', value: 3 })).toBe(100);
-  expect(winChance({ type: 'mate', value: -1 })).toBe(0);
-  expect(winChance({ type: 'mate', value: 0, winner: 'black' })).toBe(0);
-});
+describe('move quality classifier', () => {
+  it('converts evaluations to winning chances on Lichess logistic curve', () => {
+    expect(winChance({ type: 'cp', value: 0 })).toBeCloseTo(50, 1);
+    expect(winChance({ type: 'mate', value: 3 })).toBe(100);
+    expect(winChance({ type: 'mate', value: -2 })).toBe(0);
+    expect(winChance({ type: 'mate', value: 0, winner: 'white' })).toBe(100);
+    expect(winChance({ type: 'mate', value: 0, winner: 'black' })).toBe(0);
+  });
 
-it('labels a move by the winning chances its side gave up', () => {
-  const label = (before: number, after: number, mover: 'white' | 'black' = 'white') =>
-    reviewMove('Nf3', mover, cp(before, 'd4'), cp(after)).quality.id;
-  expect(label(30, 25)).toBe('excellent');
-  expect(label(30, -10)).toBe('good');
-  expect(label(30, -60)).toBe('inaccuracy');
-  expect(label(30, -150)).toBe('mistake');
-  expect(label(30, -500)).toBe('blunder');
-  // The same swing is a gift when Black is the one moving.
-  expect(label(30, -500, 'black')).toBe('excellent');
-  expect(label(-30, 500, 'black')).toBe('blunder');
+  it('classifies best, great, excellent, good, inaccuracy, mistake, and blunder', () => {
+    const label = (before: number, after: number, mover: PlayerColor = 'white', san = 'd4') =>
+      reviewMove(san, mover, cp(before, 'e4'), cp(after)).quality.id;
 
-  // The engine's own move is best even when the two searches disagree a little.
-  // The only good move is great, unless it merely takes back or the runner-up was fine too.
-  const only = (second: number, obvious = false) =>
-    reviewMove(
-      'Nxe4',
-      'black',
-      { ...cp(-20, 'Nxe4'), second: { type: 'cp', value: second } },
-      cp(-20),
-      obvious,
-    ).quality.id;
-  expect(only(300)).toBe('great');
-  expect(only(300, true)).toBe('best');
-  expect(only(40)).toBe('best');
-  expect(
-    reviewMove('Nf3', 'white', { ...cp(30, 'd4'), second: cp(-300).evaluation }, cp(20)).quality.id,
-  ).toBe('excellent');
+    expect(label(30, 20, 'white', 'e4')).toBe('best');
+    // Near-equal alternatives (<= 1% win-chance loss, ~10 cp near 0.0) also earn Best.
+    expect(label(30, 35)).toBe('best');
+    expect(label(30, 22)).toBe('best');
+    expect(label(30, 15)).toBe('excellent');
+    expect(label(30, -15)).toBe('good');
+    expect(label(30, -60)).toBe('inaccuracy');
+    expect(label(30, -160)).toBe('mistake');
+    expect(label(30, -500)).toBe('blunder');
+    expect(label(-30, 500, 'black')).toBe('blunder');
 
-  const best = reviewMove('d4', 'white', cp(30, 'd4'), cp(-40));
-  expect(best).toMatchObject({ quality: { id: 'best' }, loss: 0 });
-  expect(best.accuracy).toBeCloseTo(100, 2);
-});
+    // Only good move is Great unless it is marked obvious (e.g. recapture) or runner-up is close.
+    expect(reviewMove('e4', 'white', cp(300, 'e4', 0), cp(300)).quality.id).toBe('great');
+    expect(reviewMove('e4', 'white', cp(300, 'e4', 0), cp(300), true).quality.id).toBe('best');
+    expect(reviewMove('e4', 'white', cp(300, 'e4', 260), cp(300)).quality.id).toBe('best');
+  });
 
-it('reviews a game as far as the evaluations go', () => {
-  const moves = ['e4', 'e5', 'Qh5', 'Ke7', 'Qxe5#'];
-  const evals = [
-    cp(30, 'e4'),
-    cp(30, 'c5'),
-    cp(35, 'Nf3'),
-    cp(-20, 'Nc6'),
-    { evaluation: { type: 'mate', value: 1 }, best: 'Qxe5#', depth: 16 } as PositionEval,
-    {
-      evaluation: { type: 'mate', value: 0, winner: 'white' },
-      best: null,
-      depth: 0,
-    } as PositionEval,
-  ];
-  const full = reviewGame(moves, evals);
-  expect(full.moves.map(move => move?.quality.id)).toEqual([
-    'best',
-    'excellent',
-    'inaccuracy',
-    'blunder',
-    'best',
-  ]);
-  expect(full.done).toBe(5);
-  expect(full.white.counts).toMatchObject({ best: 2, inaccuracy: 1 });
-  expect(full.black.counts).toMatchObject({ excellent: 1, blunder: 1 });
-  expect(full.white.accuracy!).toBeGreaterThan(full.black.accuracy!);
-  expect(full.white.accuracy!).toBeLessThan(100);
+  it('reviews full games with Book prefix, error cutoff, and recapture guard', () => {
+    const moves = ['e4', 'e5', 'Qh5', 'Nc6', 'Bc4', 'Nf6'];
+    const evals: PositionEval[] = [
+      cp(20, 'e4'),
+      cp(20, 'e5'),
+      cp(20, 'Nf3'),
+      cp(-80, 'Nc6'), // after 2. Qh5 (White inaccuracy)
+      cp(-80, 'Nf3'),
+      cp(-450, 'g6'), // after 3. Bc4 (White blunder)
+      cp(200, 'd3'), // after 3...Nf6 (Black blunder)
+    ];
 
-  // A quiet only move is great; winning the queen back or taking a bigger piece is merely best.
-  const line = ['e4', 'd5', 'exd5', 'Qxd5', 'Nc3', 'Qe5+', 'Be2'];
-  const forced = line.map((san, index) => ({
-    ...cp(30, line[index]),
-    second: { type: 'cp', value: index % 2 === 0 ? -400 : 400 } as const,
-  }));
-  expect(reviewGame(line, [...forced, cp(30)]).moves.map(move => move?.quality.id)).toEqual([
-    'great',
-    'great',
-    'best',
-    'best',
-    'great',
-    'great',
-    'great',
-  ]);
+    const plain = reviewGame(moves, evals);
+    expect(plain.done).toBe(6);
+    expect(plain.moves.map(m => m?.quality.id)).toEqual([
+      'best',
+      'best',
+      'inaccuracy',
+      'best',
+      'blunder',
+      'blunder',
+    ]);
 
-  // Theory is book only until the first error, however long the explorer knows the line.
-  const booked = reviewGame(moves, evals, 4).moves.map(move => move?.quality.id);
-  expect(booked).toEqual(['book', 'book', 'inaccuracy', 'blunder', 'best']);
-  expect(reviewGame(moves, evals, 1).moves[1]?.quality.id).toBe('excellent');
+    // Book prefix applies up to the first move that exceeds ERROR_LOSS
+    const booked = reviewGame(moves, evals, 4);
+    expect(booked.moves.map(m => m?.quality.id)).toEqual([
+      'book',
+      'book',
+      'inaccuracy',
+      'best',
+      'blunder',
+      'blunder',
+    ]);
+  });
 
-  const partial = reviewGame(moves, evals.slice(0, 3));
-  expect(partial.done).toBe(2);
-  expect(partial.moves[2]).toBeUndefined();
-  expect(partial.white.accuracy).toBeNull();
+  it('supports Black-to-move custom starting FENs', () => {
+    const blackToMove = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
+    const evals: PositionEval[] = [cp(20, 'e5'), cp(400, 'd4')];
+    const reviewed = reviewGame(['f6'], evals, 0, blackToMove);
+    expect(reviewed.moves[0]?.quality.id).toBe('blunder');
+  });
 });

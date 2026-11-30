@@ -1,57 +1,63 @@
-import { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { createApp } from './app.ts';
-import { ChatService } from './chat.ts';
-import { CLAUDE_BRIDGE, PORT, SETTINGS_FILE, splitModel } from './config.ts';
-import { GameReviewService } from './game-review.ts';
+import {
+  ALLOWED_ORIGINS,
+  DEV_AUTH_BYPASS,
+  HOST,
+  IS_PRODUCTION,
+  PORT,
+  STATIC_DIR,
+  USERS_DIR,
+} from './config.ts';
 import { MaiaOpponent } from './opponent.ts';
-import { Replay } from './recording.ts';
-import { RepertoireService } from './repertoires.ts';
-import { SettingsStore } from './settings.ts';
-import { loadTotals } from './usage.ts';
+import { SessionManager } from './sessions.ts';
+import { UserSettingsStore } from './settings.ts';
 
-/** Model, engines and conversations for live use; a replay server needs none of them. */
-async function liveServices(gameReview: GameReviewService) {
-  const modelRuntime = await ModelRuntime.create();
-  // Not fatal: the model can be changed in the settings, which need the backend running.
-  const { provider, id } = splitModel(settings.current.model);
-  if (provider !== CLAUDE_BRIDGE.provider && !modelRuntime.getModel(provider, id)) {
-    console.warn(`Pi model ${provider}/${id} is unavailable.`);
-  }
-  const lifetime = loadTotals();
-  return {
-    lifetime,
-    chat: new ChatService({
-      modelRuntime,
-      settings,
-      lifetime,
-      reviewGame: moves => gameReview.summary(moves),
-    }),
-    opponent: new MaiaOpponent(),
-  };
+if (IS_PRODUCTION && process.env.DEV_AUTH_BYPASS === 'true') {
+  console.warn('Ignoring DEV_AUTH_BYPASS=true in production; X-Auth-* headers remain required.');
+}
+if (IS_PRODUCTION && ALLOWED_ORIGINS.size === 0) {
+  console.warn(
+    'ALLOWED_ORIGINS is empty in production; browser requests with an Origin header will be rejected.',
+  );
 }
 
-const settings = new SettingsStore(SETTINGS_FILE);
-/** Game review uses only Stockfish, so like the repertoires it also works beside a replay. */
-const gameReview = new GameReviewService({ depth: () => settings.current.gameReviewDepth });
-const replayLog = process.env.REPLAY_LOG;
-const services = replayLog
-  ? { lifetime: loadTotals(), replay: new Replay(replayLog), chat: undefined, opponent: undefined }
-  : await liveServices(gameReview);
-/** Repertoire analysis uses only Stockfish and Lichess, so it also works beside a replay. */
-const repertoires = new RepertoireService({ depth: () => settings.current.repertoireDepth });
-const server = createApp({ ...services, repertoires, gameReview, settings });
+const settings = new UserSettingsStore(USERS_DIR);
+const sessions = new SessionManager({
+  usersDir: USERS_DIR,
+  allowLoopbackWebhooks: !IS_PRODUCTION,
+});
+const opponent = new MaiaOpponent();
+const staticDir = existsSync(join(STATIC_DIR, 'index.html')) ? STATIC_DIR : undefined;
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Chess API: http://127.0.0.1:${PORT}${replayLog ? ' (offline replay)' : ''}`);
+const server = createApp({
+  settings,
+  sessions,
+  opponent,
+  auth: { required: !DEV_AUTH_BYPASS },
+  allowedOrigins: ALLOWED_ORIGINS,
+  allowLoopbackOrigin: !IS_PRODUCTION && (DEV_AUTH_BYPASS || ALLOWED_ORIGINS.size === 0),
+  staticDir,
+  strictSessionCsrf: IS_PRODUCTION,
+});
+
+// Keep idle sockets open longer than Node's 5s default to avoid Caddy reverse-proxy 502 races.
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
+
+server.listen(PORT, HOST, () => {
+  const modes = [
+    staticDir ? 'static' : null,
+    DEV_AUTH_BYPASS ? 'dev-auth-bypass' : 'forward-auth',
+  ].filter(Boolean);
+  console.log(`Chess server: http://${HOST}:${PORT} (${modes.join(', ')})`);
 });
 
 const shutdown = () => {
-  services.opponent?.close();
-  services.chat?.dispose();
-  repertoires.dispose();
-  gameReview.dispose();
+  opponent.close();
+  sessions.dispose();
   server.close();
-  // Streaming responses would otherwise keep the process alive.
   server.closeAllConnections();
 };
 process.on('SIGTERM', shutdown);

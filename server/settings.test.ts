@@ -1,59 +1,81 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS } from '../shared/protocol.ts';
-import { mergeSettings, SettingsStore } from './settings.ts';
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_USER_SETTINGS } from '../shared/protocol.ts';
+import { mergeUserSettings, UserSettingsStore } from './settings.ts';
 
-const dir = mkdtempSync(join(tmpdir(), 'chess-app-settings-'));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+describe('mergeUserSettings', () => {
+  it('merges valid partial updates and rejects invalid values', () => {
+    const next = mergeUserSettings(DEFAULT_USER_SETTINGS, {
+      chesscomUsername: ' hikaru ',
+      lichessToken: ' lip_abc123 ',
+      shareLichessTokenWithAgents: true,
+      engineEnabled: false,
+      engineDepth: 20,
+      explorerRatings: [1600, 1400, 1600],
+      explorerSpeeds: ['rapid', 'blitz'],
+    });
+    expect(next).toEqual({
+      chesscomUsername: 'hikaru',
+      lichessToken: 'lip_abc123',
+      shareLichessTokenWithAgents: true,
+      engineEnabled: false,
+      engineDepth: 20,
+      explorerRatings: [1400, 1600],
+      explorerSpeeds: ['rapid', 'blitz'],
+    });
 
-it('applies valid changes and names the setting that is not', () => {
-  const merged = mergeSettings(DEFAULT_SETTINGS, {
-    effort: 'high',
-    analysisSeconds: 2.74,
-    repertoireDepth: 20,
+    expect(() =>
+      mergeUserSettings(DEFAULT_USER_SETTINGS, {
+        shareLichessTokenWithAgents: 'yes',
+      }),
+    ).toThrow(/shareLichessTokenWithAgents/);
+
+    expect(() => mergeUserSettings(DEFAULT_USER_SETTINGS, { engineDepth: 99 })).toThrow(
+      /engineDepth/,
+    );
+    expect(() =>
+      mergeUserSettings(DEFAULT_USER_SETTINGS, { chesscomUsername: 'bad name' }),
+    ).toThrow(/username/);
+    expect(() => mergeUserSettings(DEFAULT_USER_SETTINGS, { lichessToken: 'has space' })).toThrow(
+      /lichessToken/,
+    );
   });
-  expect(merged).toEqual({
-    ...DEFAULT_SETTINGS,
-    effort: 'high',
-    analysisSeconds: 2.5,
-    repertoireDepth: 20,
-  });
-  for (const [bad, name] of [
-    [{ chesscomUsername: 'a b' }, 'chess.com username'],
-    [{ model: '../x' }, 'model'],
-    [{ effort: 'extreme' }, 'effort'],
-    [{ gameReviewDepth: 7 }, 'gameReviewDepth'],
-    [{ analysisSeconds: '2' }, 'analysisSeconds'],
-  ] as const) {
-    expect(() => mergeSettings(DEFAULT_SETTINGS, bad)).toThrow(`Invalid setting: ${name}`);
-  }
-  expect(() => mergeSettings(DEFAULT_SETTINGS, null)).toThrow('Invalid settings');
 });
 
-it('only accepts a model the login can use, but keeps the one already set', () => {
-  const models = ['gpt-6-luna'];
-  expect(mergeSettings(DEFAULT_SETTINGS, { model: 'gpt-6-luna' }, models).model).toBe('gpt-6-luna');
-  expect(() => mergeSettings(DEFAULT_SETTINGS, { model: 'gpt-9' }, models)).toThrow(
-    'not available',
-  );
-  expect(mergeSettings(DEFAULT_SETTINGS, { model: DEFAULT_SETTINGS.model }, models)).toEqual(
-    DEFAULT_SETTINGS,
-  );
-});
+describe('UserSettingsStore', () => {
+  it('isolates and persists settings per user ID and recovers from corrupt JSON', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'chess-settings-'));
+    try {
+      const store = new UserSettingsStore(dir);
+      store.update('42', {
+        chesscomUsername: 'itsfrank',
+        lichessToken: 'lip_frank',
+        engineDepth: 16,
+      });
+      store.update('99', { chesscomUsername: 'brother', engineEnabled: false });
 
-it('persists changes and fills in settings missing from an older file', () => {
-  const file = join(dir, 'settings.json');
-  expect(new SettingsStore(file).current).toEqual(DEFAULT_SETTINGS);
-  new SettingsStore(file).update({ chesscomUsername: 'frk', gameReviewDepth: 12 });
-  expect(new SettingsStore(file).current).toMatchObject({
-    chesscomUsername: 'frk',
-    gameReviewDepth: 12,
-    repertoireDepth: DEFAULT_SETTINGS.repertoireDepth,
+      const reloaded = new UserSettingsStore(dir);
+      expect(reloaded.get('42')).toMatchObject({
+        chesscomUsername: 'itsfrank',
+        lichessToken: 'lip_frank',
+        engineDepth: 16,
+        engineEnabled: true,
+      });
+      expect(reloaded.get('99')).toMatchObject({
+        chesscomUsername: 'brother',
+        lichessToken: '',
+        engineEnabled: false,
+      });
+
+      // Corrupt settings file falls back cleanly to defaults instead of throwing 500
+      const fs = await import('node:fs');
+      fs.writeFileSync(join(dir, '99', 'settings.json'), '{not-valid-json');
+      const afterCorrupt = new UserSettingsStore(dir);
+      expect(afterCorrupt.get('99')).toEqual(DEFAULT_USER_SETTINGS);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
-
-  writeFileSync(file, JSON.stringify({ effort: 'low' }));
-  expect(new SettingsStore(file).current).toEqual({ ...DEFAULT_SETTINGS, effort: 'low' });
-  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ effort: 'low' });
 });
