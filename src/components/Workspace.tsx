@@ -208,14 +208,19 @@ export function Workspace() {
   const newMenuRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
   const agentBodyRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ startX: number; startWidth: number; latestWidth: number } | null>(null);
+  const dragRef = useRef<{
+    startX: number;
+    startWidth: number;
+    latestWidth: number;
+    /** Set while the board is capped: the divider then moves the board edge instead. */
+    boardStart: number | null;
+  } | null>(null);
   const [boardSize, setBoardSize] = useState<number | null>(readSavedBoardSize);
   const [resizingBoard, setResizingBoard] = useState(false);
   const boardDragRef = useRef<{
     startX: number;
     startY: number;
     startSize: number;
-    wrap: HTMLElement | null;
   } | null>(null);
 
   useEffect(() => {
@@ -1364,6 +1369,18 @@ export function Workspace() {
     }
   };
 
+  const shownBoardWidth = () =>
+    document.querySelector<HTMLElement>('main.agent .board-wrap')?.getBoundingClientRect().width;
+
+  /** Drops the board cap once the board can't reach it (dragged past the space available). */
+  const settleBoardSize = () =>
+    setBoardSize(prev => {
+      const shown = shownBoardWidth();
+      const next = prev !== null && shown !== undefined && shown + 1 < prev ? null : prev;
+      persistBoardSize(next);
+      return next;
+    });
+
   const handleResizerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     const currentWidth = sidebarRef.current?.getBoundingClientRect().width ?? sidebarWidth ?? 420;
@@ -1373,6 +1390,7 @@ export function Workspace() {
       startX: event.clientX,
       startWidth: currentWidth,
       latestWidth: Math.round(currentWidth),
+      boardStart: boardSize !== null ? (shownBoardWidth() ?? boardSize) : null,
     };
     setResizing(true);
   };
@@ -1380,6 +1398,13 @@ export function Workspace() {
   const handleResizerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag) return;
+    if (drag.boardStart !== null) {
+      // The sidebar fills whatever the capped board leaves, so the divider resizes the board.
+      setBoardSize(
+        Math.max(MIN_BOARD_SIZE, Math.round(drag.boardStart + event.clientX - drag.startX)),
+      );
+      return;
+    }
     const next = clampSidebarWidth(drag.startWidth + (drag.startX - event.clientX));
     drag.latestWidth = next;
     setSidebarWidth(next);
@@ -1393,37 +1418,50 @@ export function Workspace() {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
     setResizing(false);
-    persistSidebarWidth(drag.latestWidth);
+    if (drag.boardStart !== null) settleBoardSize();
+    else persistSidebarWidth(drag.latestWidth);
+  };
+
+  const resetLayout = () => {
+    setSidebarWidth(null);
+    persistSidebarWidth(null);
+    setBoardSize(null);
+    persistBoardSize(null);
   };
 
   const handleResizerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const step = event.shiftKey ? 48 : 20;
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
+      if (boardSize !== null) {
+        const shown = shownBoardWidth() ?? boardSize;
+        const next = Math.max(
+          MIN_BOARD_SIZE,
+          Math.round(shown + (event.key === 'ArrowLeft' ? -step : step)),
+        );
+        setBoardSize(next);
+        persistBoardSize(next);
+        return;
+      }
       const base = sidebarRef.current?.getBoundingClientRect().width ?? sidebarWidth ?? 420;
       const next = clampSidebarWidth(base + (event.key === 'ArrowLeft' ? step : -step));
       setSidebarWidth(next);
       persistSidebarWidth(next);
     } else if (event.key === 'Home') {
       event.preventDefault();
-      setSidebarWidth(null);
-      persistSidebarWidth(null);
+      resetLayout();
     }
   };
-
-  const boardWrapOf = (el: HTMLElement) => el.closest<HTMLElement>('.board-wrap');
 
   const handleBoardGripDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    const wrap = boardWrapOf(event.currentTarget);
     event.currentTarget.setPointerCapture(event.pointerId);
     boardDragRef.current = {
       startX: event.clientX,
       startY: event.clientY,
-      startSize: wrap?.getBoundingClientRect().width ?? boardSize ?? 600,
-      wrap,
+      startSize: shownBoardWidth() ?? boardSize ?? 600,
     };
     setResizingBoard(true);
   };
@@ -1431,9 +1469,11 @@ export function Workspace() {
   const handleBoardGripMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = boardDragRef.current;
     if (!drag) return;
-    // The layout is centered, so the corner moves half as far as the size changes: summing
-    // both axes keeps the grip roughly under the pointer on a diagonal drag.
-    const delta = event.clientX - drag.startX + (event.clientY - drag.startY);
+    // Keep the grip under the pointer: once capped, the board's left edge stays put while it is
+    // centered vertically, so per unit of size the corner moves (1, ½). Least-squares fit.
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    const delta = (dx + 0.5 * dy) / 1.25;
     setBoardSize(Math.max(MIN_BOARD_SIZE, Math.round(drag.startSize + delta)));
   };
 
@@ -1445,13 +1485,7 @@ export function Workspace() {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
     setResizingBoard(false);
-    setBoardSize(prev => {
-      // Dragged past the space available: the board is at its natural size, so drop the limit.
-      const shown = drag.wrap?.getBoundingClientRect().width;
-      const next = prev !== null && shown !== undefined && shown + 1 < prev ? null : prev;
-      persistBoardSize(next);
-      return next;
-    });
+    settleBoardSize();
   };
 
   const handleBoardGripKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -1470,7 +1504,7 @@ export function Workspace() {
           : 0;
     if (!sign) return;
     event.preventDefault();
-    const shown = boardWrapOf(event.currentTarget)?.getBoundingClientRect().width ?? 600;
+    const shown = shownBoardWidth() ?? 600;
     const next = Math.max(MIN_BOARD_SIZE, Math.round(shown + sign * step));
     setBoardSize(next);
     persistBoardSize(next);
@@ -1511,7 +1545,7 @@ export function Workspace() {
     <main
       className={`agent ${showEvalChart ? 'has-eval-chart' : ''} ${
         activeLine || activeProseLine || spar.active ? 'has-sideline' : ''
-      } ${sidebarWidth !== null ? 'has-sidebar-width' : ''} ${resizing ? 'is-resizing' : ''} ${resizingBoard ? 'is-resizing-board' : ''}`}
+      } ${sidebarWidth !== null ? 'has-sidebar-width' : ''} ${resizing ? 'is-resizing' : ''} ${resizingBoard ? 'is-resizing-board' : ''} ${boardSize !== null ? 'has-board-limit' : ''}`}
       style={mainStyle}
     >
       <div className="workspace">
@@ -1692,10 +1726,7 @@ export function Workspace() {
           onPointerMove={handleResizerMove}
           onPointerUp={finishResize}
           onPointerCancel={finishResize}
-          onDoubleClick={() => {
-            setSidebarWidth(null);
-            persistSidebarWidth(null);
-          }}
+          onDoubleClick={resetLayout}
           onKeyDown={handleResizerKeyDown}
         />
 

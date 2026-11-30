@@ -682,6 +682,11 @@ main.agent .workspace {
   main.agent.has-sidebar-width .workspace {
     grid-template-columns: auto var(--companion-min);
   }
+  /* A user-capped board hands all the leftover width to the sidebar. */
+  main.agent.has-board-limit .workspace {
+    grid-template-columns: auto minmax(var(--companion-min), 1fr);
+    justify-content: stretch;
+  }
 }
 .board-size-grip {
   position: absolute;
