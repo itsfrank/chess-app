@@ -96,6 +96,28 @@ function readSavedSidebarWidth(): number | null {
   }
 }
 
+const BOARD_SIZE_STORAGE_KEY = 'chess-app.boardSize';
+/** Smallest board the size grip allows; matches the `max(280px, …)` floor in layout.css. */
+const MIN_BOARD_SIZE = 280;
+
+function readSavedBoardSize(): number | null {
+  try {
+    const parsed = Number(window.localStorage.getItem(BOARD_SIZE_STORAGE_KEY) ?? NaN);
+    return Number.isFinite(parsed) && parsed >= MIN_BOARD_SIZE ? Math.round(parsed) : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistBoardSize(size: number | null) {
+  try {
+    if (size === null) window.localStorage.removeItem(BOARD_SIZE_STORAGE_KEY);
+    else window.localStorage.setItem(BOARD_SIZE_STORAGE_KEY, String(size));
+  } catch {
+    // Ignore storage errors (private mode / quota).
+  }
+}
+
 /** The sidebar may grow until the board reaches its minimum size; only the window limits it. */
 function clampSidebarWidth(width: number): number {
   const viewportMax = Math.max(MIN_SIDEBAR_WIDTH, window.innerWidth - BOARD_RESERVE);
@@ -187,6 +209,14 @@ export function Workspace() {
   const sidebarRef = useRef<HTMLElement>(null);
   const agentBodyRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ startX: number; startWidth: number; latestWidth: number } | null>(null);
+  const [boardSize, setBoardSize] = useState<number | null>(readSavedBoardSize);
+  const [resizingBoard, setResizingBoard] = useState(false);
+  const boardDragRef = useRef<{
+    startX: number;
+    startY: number;
+    startSize: number;
+    wrap: HTMLElement | null;
+  } | null>(null);
 
   useEffect(() => {
     if (!newMenuOpen) return;
@@ -1381,16 +1411,107 @@ export function Workspace() {
     }
   };
 
+  const boardWrapOf = (el: HTMLElement) => el.closest<HTMLElement>('.board-wrap');
+
+  const handleBoardGripDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const wrap = boardWrapOf(event.currentTarget);
+    event.currentTarget.setPointerCapture(event.pointerId);
+    boardDragRef.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      startSize: wrap?.getBoundingClientRect().width ?? boardSize ?? 600,
+      wrap,
+    };
+    setResizingBoard(true);
+  };
+
+  const handleBoardGripMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = boardDragRef.current;
+    if (!drag) return;
+    // The layout is centered, so the corner moves half as far as the size changes: summing
+    // both axes keeps the grip roughly under the pointer on a diagonal drag.
+    const delta = event.clientX - drag.startX + (event.clientY - drag.startY);
+    setBoardSize(Math.max(MIN_BOARD_SIZE, Math.round(drag.startSize + delta)));
+  };
+
+  const finishBoardResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = boardDragRef.current;
+    if (!drag) return;
+    boardDragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setResizingBoard(false);
+    setBoardSize(prev => {
+      // Dragged past the space available: the board is at its natural size, so drop the limit.
+      const shown = drag.wrap?.getBoundingClientRect().width;
+      const next = prev !== null && shown !== undefined && shown + 1 < prev ? null : prev;
+      persistBoardSize(next);
+      return next;
+    });
+  };
+
+  const handleBoardGripKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setBoardSize(null);
+      persistBoardSize(null);
+      return;
+    }
+    const step = event.shiftKey ? 48 : 20;
+    const sign =
+      event.key === 'ArrowRight' || event.key === 'ArrowDown'
+        ? 1
+        : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+          ? -1
+          : 0;
+    if (!sign) return;
+    event.preventDefault();
+    const shown = boardWrapOf(event.currentTarget)?.getBoundingClientRect().width ?? 600;
+    const next = Math.max(MIN_BOARD_SIZE, Math.round(shown + sign * step));
+    setBoardSize(next);
+    persistBoardSize(next);
+  };
+
+  const boardGrip = (
+    <div
+      className="board-size-grip"
+      role="separator"
+      aria-label="Resize board (double-click to reset)"
+      title="Drag to resize the board · double-click to reset"
+      tabIndex={0}
+      onPointerDown={handleBoardGripDown}
+      onPointerMove={handleBoardGripMove}
+      onPointerUp={finishBoardResize}
+      onPointerCancel={finishBoardResize}
+      onDoubleClick={() => {
+        setBoardSize(null);
+        persistBoardSize(null);
+      }}
+      onKeyDown={handleBoardGripKeyDown}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M10 10 4.5 4.5M4.5 10.5v-6h6M14 14l5.5 5.5M19.5 13.5v6h-6" />
+      </svg>
+    </div>
+  );
+
   const mainStyle =
-    sidebarWidth !== null
-      ? ({ '--sidebar-width': `${sidebarWidth}px` } as CSSProperties)
+    sidebarWidth !== null || boardSize !== null
+      ? ({
+          ...(sidebarWidth !== null ? { '--sidebar-width': `${sidebarWidth}px` } : {}),
+          ...(boardSize !== null ? { '--board-limit': `${boardSize}px` } : {}),
+        } as CSSProperties)
       : undefined;
 
   return (
     <main
       className={`agent ${showEvalChart ? 'has-eval-chart' : ''} ${
         activeLine || activeProseLine || spar.active ? 'has-sideline' : ''
-      } ${sidebarWidth !== null ? 'has-sidebar-width' : ''} ${resizing ? 'is-resizing' : ''}`}
+      } ${sidebarWidth !== null ? 'has-sidebar-width' : ''} ${resizing ? 'is-resizing' : ''} ${resizingBoard ? 'is-resizing-board' : ''}`}
       style={mainStyle}
     >
       <div className="workspace">
@@ -1418,6 +1539,7 @@ export function Workspace() {
               highlights={shownHighlights}
               badge={moveBadge}
               annotateMode={annotateMode}
+              resizeHandle={boardGrip}
               onToggleArrow={(from, to) => void session.toggleUserArrow(from, to)}
               onToggleHighlight={sq => void session.toggleUserHighlight(sq)}
               onClearUserAnnotations={() => {

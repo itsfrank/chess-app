@@ -9,13 +9,15 @@ main {
   --pad-right: 44px;
   --moves: 0px;
   --companion-min: 480px;
-  /* The board is as tall as the window allows, unless the companion would get too narrow. */
+  /* The board is as tall as the window allows, unless the companion would get too narrow
+     or the user shrank it with the board-size grip (`--board-limit`). */
   --board: max(
     280px,
     min(
       100dvh - 176px,
       100vw - var(--moves) - var(--pad-left) - var(--gutter) - var(--pad-right) -
-        var(--companion-min)
+        var(--companion-min),
+      var(--board-limit, 100vw)
     )
   );
 
@@ -652,7 +654,8 @@ main.agent {
       min(
         100dvh - 252px,
         100vw - var(--moves) - var(--pad-left) - var(--gutter) - var(--pad-right) -
-          var(--companion-min)
+          var(--companion-min),
+        var(--board-limit, 100vw)
       )
     );
   }
@@ -662,7 +665,8 @@ main.agent {
       min(
         100dvh - 296px,
         100vw - var(--moves) - var(--pad-left) - var(--gutter) - var(--pad-right) -
-          var(--companion-min)
+          var(--companion-min),
+        var(--board-limit, 100vw)
       )
     );
   }
@@ -678,6 +682,32 @@ main.agent .workspace {
   main.agent.has-sidebar-width .workspace {
     grid-template-columns: auto var(--companion-min);
   }
+}
+.board-size-grip {
+  position: absolute;
+  right: -30px;
+  bottom: -2px;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+.board-size-grip svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+main.is-resizing-board {
+  cursor: nwse-resize;
+  user-select: none;
 }
 .sidebar-resizer {
   grid-column: 2;
@@ -1022,6 +1052,10 @@ main.agent .board-section {
   main.agent .agent-panel {
     padding: 0 16px 0 18px;
   }
+  .board-size-grip {
+    right: -18px;
+    width: 16px;
+  }
 }
 /* Narrow split-screen & mobile: session header on top, centered board, sidebar below */
 @media (max-width: 859px) {
@@ -1042,7 +1076,8 @@ main.agent .board-section {
     grid-template-rows: auto auto auto;
     justify-content: stretch;
   }
-  .sidebar-resizer {
+  .sidebar-resizer,
+  .board-size-grip {
     display: none;
   }
   main.agent .agent-header {

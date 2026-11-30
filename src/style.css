@@ -3724,3 +3724,22 @@ main.is-resizing .sidebar-resizer::after {
   color: var(--ink);
   background: #ffffff0a;
 }
+
+.board-size-grip {
+  color: var(--muted);
+  opacity: 0.45;
+  transition:
+    opacity 0.12s ease,
+    color 0.12s ease,
+    background 0.12s ease;
+}
+.board-section:hover .board-size-grip {
+  opacity: 0.8;
+}
+.board-size-grip:hover,
+.board-size-grip:focus-visible,
+.is-resizing-board .board-size-grip {
+  opacity: 1;
+  color: var(--gold);
+  background: #ffffff0d;
+}

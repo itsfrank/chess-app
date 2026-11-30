@@ -103,6 +103,8 @@ export function Board(props: {
   onToggleHighlight?: (square: Square) => void;
   onClearUserAnnotations?: () => void;
   id?: string;
+  /** Rendered inside the board frame, e.g. the board-size grip. */
+  resizeHandle?: ReactNode;
 }) {
   const {
     position,
@@ -325,6 +327,7 @@ export function Board(props: {
             badge={badge}
             flipped={flipped}
           />
+          {props.resizeHandle}
         </div>
       </div>
       {selection?.to && (
