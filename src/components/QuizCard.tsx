@@ -39,6 +39,9 @@ export function QuizCard({
   onReset,
   onDismiss,
   onAskCoachAboutMove,
+  fromStart,
+  canFromStart,
+  onToggleFromStart,
 }: {
   quiz: SessionQuiz;
   quizSet: SessionQuizSet | null;
@@ -59,6 +62,11 @@ export function QuizCard({
   onReset: () => void;
   onDismiss: () => void;
   onAskCoachAboutMove: (san: string) => void;
+  /** "From move 1" mode is on for the set. */
+  fromStart: boolean;
+  /** The current quiz has an opening line to replay, so the toggle can turn on. */
+  canFromStart: boolean;
+  onToggleFromStart: (enabled: boolean) => void;
 }) {
   const [collapsedForId, setCollapsedForId] = useState<string | null>(null);
   const deckKey = quizSet?.id ?? quiz.id;
@@ -193,6 +201,23 @@ export function QuizCard({
             <span className="quiz-step-pill">
               Move {Math.min(quiz.step + 1, totalSteps)} / {totalSteps}
             </span>
+          )}
+          {!collapsed && (fromStart || canFromStart) && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={fromStart}
+              className={`quiz-from-start-toggle${fromStart ? ' is-on' : ''}`}
+              title={
+                fromStart
+                  ? 'Playing from move 1 · click to start at the quiz position'
+                  : 'Replay the opening from move 1 before the quiz position (restarts unfinished quizzes)'
+              }
+              onClick={() => onToggleFromStart(!fromStart)}
+            >
+              <i aria-hidden="true" />
+              From move 1
+            </button>
           )}
           {isActive && quiz.fogOfWar && (
             <span className="quiz-fog-pill" title="Eval bar, move badges, and engine are hidden">

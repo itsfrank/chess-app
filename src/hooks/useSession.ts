@@ -197,6 +197,8 @@ export type SessionController = {
   quizNext: () => Promise<void>;
   quizSelect: (index: number) => Promise<void>;
   quizDismiss: () => Promise<void>;
+  /** Toggles "From move 1" for the whole quiz set (restarts unfinished quizzes). */
+  quizFromStart: (enabled: boolean) => Promise<void>;
   retryMessage: (messageId: string) => Promise<void>;
   disconnectWebhook: () => Promise<void>;
 };
@@ -860,6 +862,18 @@ export function useSession(): SessionController {
     [mutate],
   );
 
+  const quizFromStart = useCallback(
+    (enabled: boolean) =>
+      mutate(cur =>
+        sessionsApi.quizAction(cur.id, {
+          expectedVersion: cur.version,
+          action: 'fromStart',
+          enabled,
+        }),
+      ),
+    [mutate],
+  );
+
   const quizDismiss = useCallback(
     () =>
       mutate(cur =>
@@ -903,6 +917,7 @@ export function useSession(): SessionController {
     quizNext,
     quizSelect,
     quizDismiss,
+    quizFromStart,
     retryMessage,
     disconnectWebhook,
   };

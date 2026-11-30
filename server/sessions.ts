@@ -1318,7 +1318,8 @@ export class SessionManager {
       action !== 'reset' &&
       action !== 'next' &&
       action !== 'select' &&
-      action !== 'dismiss'
+      action !== 'dismiss' &&
+      action !== 'fromStart'
     ) {
       throw new HttpError(400, 'Unknown quiz action');
     }
@@ -1348,6 +1349,48 @@ export class SessionManager {
     }
 
     const now = new Date().toISOString();
+
+    if (action === 'fromStart') {
+      if (typeof body.enabled !== 'boolean') {
+        throw new HttpError(400, 'enabled must be a boolean');
+      }
+      const enabled = body.enabled;
+      if (!!existingSet.fromStart === enabled) return this.snapshot(live, false);
+      const mainline = { startFen: prev.startFen, moves: prev.moves };
+      let changed = 0;
+      existingSet.items = existingSet.items.map(item => {
+        const next = enabled ? quizFromStart(item, mainline) : quizFromBase(item);
+        if (next !== item) changed++;
+        return next;
+      });
+      const current = existingSet.items[existingSet.current]!;
+      if (enabled && changed === 0) {
+        throw new HttpError(
+          409,
+          'No quiz in this set has a lead-in line from move 1',
+          'QUIZ_NO_LEAD',
+        );
+      }
+      if (enabled) existingSet.fromStart = true;
+      else delete existingSet.fromStart;
+      const nextData: PersistedSession = {
+        ...prev,
+        version: prev.version + 1,
+        quiz: cloneQuiz(current),
+        quizSet: existingSet,
+        updatedAt: now,
+      };
+      this.commit(live, nextData, [
+        {
+          actor,
+          type: 'quiz',
+          quizId: current.id,
+          action: 'fromStart',
+          status: current.status,
+        },
+      ]);
+      return this.snapshot(live, false);
+    }
 
     if (action === 'next' || action === 'select') {
       let targetIdx: number;
@@ -1451,14 +1494,7 @@ export class SessionManager {
     }
 
     if (action === 'reset') {
-      nextQuiz.step = 0;
-      nextQuiz.playedMoves = [];
-      nextQuiz.attempts = [];
-      nextQuiz.hintsRevealed = 0;
-      for (const step of nextQuiz.steps) {
-        if (step.hints?.length) step.hintsRevealed = 0;
-      }
-      nextQuiz.status = 'active';
+      resetQuizProgress(nextQuiz);
       return commitQuizUpdate({
         actor,
         type: 'quiz',
@@ -2269,7 +2305,9 @@ function mergeQuizContextLines(
 function cloneQuiz(quiz: SessionQuiz | null | undefined): SessionQuiz | null {
   if (!quiz) return null;
   const hasExplicitStepHints = quiz.steps.some(step => (step.hints?.length ?? 0) > 0);
+  // Legacy auto-mapping assumes steps start at the quiz base; lead steps would shift it.
   const autoMapTopLevelHints =
+    !quiz.fromStart &&
     !hasExplicitStepHints &&
     quiz.hints.length > 0 &&
     (quiz.steps.length === 1 || quiz.hints.length <= quiz.steps.length);
@@ -2277,6 +2315,14 @@ function cloneQuiz(quiz: SessionQuiz | null | undefined): SessionQuiz | null {
   return {
     ...quiz,
     ...(quiz.leadMoves ? { leadMoves: [...quiz.leadMoves] } : {}),
+    ...(quiz.fromStart
+      ? {
+          fromStart: {
+            ...quiz.fromStart,
+            ...(quiz.fromStart.leadMoves ? { leadMoves: [...quiz.fromStart.leadMoves] } : {}),
+          },
+        }
+      : {}),
     hints: [...quiz.hints],
     steps: quiz.steps.map((step, idx) => {
       let stepHints = step.hints ? [...step.hints] : undefined;
@@ -2314,6 +2360,7 @@ function resolveQuizSet(data: Pick<PersistedSession, 'quiz' | 'quizSet'>): Sessi
       ...(data.quizSet.title ? { title: data.quizSet.title } : {}),
       current,
       items,
+      ...(data.quizSet.fromStart ? { fromStart: true } : {}),
     };
   }
   const single = cloneQuiz(data.quiz ?? null);
@@ -2323,6 +2370,141 @@ function resolveQuizSet(data: Pick<PersistedSession, 'quiz' | 'quizSet'>): Sessi
     current: 0,
     items: [single],
   };
+}
+
+function resetQuizProgress(quiz: SessionQuiz): void {
+  quiz.step = 0;
+  quiz.playedMoves = [];
+  quiz.attempts = [];
+  quiz.hintsRevealed = 0;
+  for (const step of quiz.steps) {
+    if (step.hints?.length) step.hintsRevealed = 0;
+  }
+  quiz.status = 'active';
+}
+
+/**
+ * The line from a start position to the quiz base: the quiz's own lead-in, else the session
+ * mainline prefix that reaches `baseFen` (mirrors the board's lead lookup in the client).
+ */
+function quizLeadLine(
+  quiz: SessionQuiz,
+  mainline: { startFen: string; moves: readonly string[] },
+): { startFen: string; moves: string[] } | null {
+  if (quiz.leadMoves?.length) {
+    return { startFen: quiz.leadStartFen ?? STANDARD_START_FEN, moves: [...quiz.leadMoves] };
+  }
+  try {
+    const probe = new Chess(mainline.startFen);
+    for (let i = 0; i < mainline.moves.length; i++) {
+      probe.move(mainline.moves[i]!);
+      if (probe.fen() === quiz.baseFen) {
+        return { startFen: mainline.startFen, moves: mainline.moves.slice(0, i + 1) };
+      }
+    }
+  } catch {
+    // Malformed mainline; treat as no lead.
+  }
+  return null;
+}
+
+/**
+ * "From move 1": prepends the lead-in line as graded steps so the user plays their side's moves
+ * from the first one (opponent moves auto-reply). Active quizzes restart; finished ones keep
+ * their result. Returns the quiz unchanged when it has no lead with at least one user move.
+ */
+function quizFromStart(
+  quiz: SessionQuiz,
+  mainline: { startFen: string; moves: readonly string[] },
+): SessionQuiz {
+  if (quiz.fromStart) return quiz;
+  const lead = quizLeadLine(quiz, mainline);
+  if (!lead) return quiz;
+  const sideToMove = quiz.side === 'white' ? 'w' : 'b';
+  const fens: string[] = [];
+  try {
+    const game = new Chess(lead.startFen);
+    for (const san of lead.moves) {
+      fens.push(game.fen());
+      game.move(san);
+    }
+    if (game.fen() !== quiz.baseFen) return quiz;
+  } catch {
+    return quiz;
+  }
+  // The opponent may move first (e.g. Black quizzes from the initial position): that move stays
+  // as the new lead-in so the board still shows it.
+  const first = fens.findIndex(fen => fen.split(' ')[1] === sideToMove);
+  if (first < 0 || first >= lead.moves.length) return quiz;
+  const playedLead = lead.moves.slice(first);
+  const leadSteps: SessionQuizStep[] = [];
+  for (let i = first; i < lead.moves.length; i += 2) {
+    const reply = lead.moves[i + 1];
+    leadSteps.push({
+      fen: fens[i]!,
+      answers: [{ san: lead.moves[i]!, verdict: 'correct', ...(reply ? { reply } : {}) }],
+    });
+  }
+  const newBaseFen = fens[first]!;
+  const next = cloneQuiz(quiz)!;
+  next.fromStart = {
+    leadSteps: leadSteps.length,
+    leadPlies: playedLead.length,
+    baseFen: quiz.baseFen,
+    baseLabel: quiz.baseLabel,
+    ...(quiz.leadStartFen !== undefined ? { leadStartFen: quiz.leadStartFen } : {}),
+    ...(quiz.leadMoves ? { leadMoves: [...quiz.leadMoves] } : {}),
+  };
+  next.baseFen = newBaseFen;
+  next.baseLabel =
+    first === 0
+      ? lead.startFen === STANDARD_START_FEN
+        ? 'Start'
+        : 'Start position'
+      : `After ${formatPlyMoveLabel(lead.startFen, 0, lead.moves[0]!)}`;
+  if (first > 0) {
+    next.leadStartFen = lead.startFen;
+    next.leadMoves = lead.moves.slice(0, first);
+  } else {
+    delete next.leadStartFen;
+    delete next.leadMoves;
+  }
+  next.steps = [...leadSteps, ...next.steps];
+  next.solutionMoves = [...playedLead, ...next.solutionMoves];
+  if (next.status === 'active') {
+    resetQuizProgress(next);
+  } else {
+    next.playedMoves = [...playedLead, ...next.playedMoves];
+    next.step += leadSteps.length;
+    next.attempts = next.attempts.map(a => ({ ...a, step: a.step + leadSteps.length }));
+  }
+  return next;
+}
+
+/** Undoes `quizFromStart`, restoring the original base position and steps. */
+function quizFromBase(quiz: SessionQuiz): SessionQuiz {
+  const original = quiz.fromStart;
+  if (!original) return quiz;
+  const next = cloneQuiz(quiz)!;
+  delete next.fromStart;
+  next.baseFen = original.baseFen;
+  next.baseLabel = original.baseLabel;
+  if (original.leadStartFen !== undefined) next.leadStartFen = original.leadStartFen;
+  else delete next.leadStartFen;
+  if (original.leadMoves) next.leadMoves = [...original.leadMoves];
+  else delete next.leadMoves;
+  next.steps = next.steps.slice(original.leadSteps);
+  next.solutionMoves = next.solutionMoves.slice(original.leadPlies);
+  if (next.status === 'active') {
+    resetQuizProgress(next);
+  } else {
+    next.playedMoves = next.playedMoves.slice(original.leadPlies);
+    next.step = Math.max(0, next.step - original.leadSteps);
+    next.attempts = next.attempts
+      .filter(a => a.step >= original.leadSteps)
+      .map(a => ({ ...a, step: a.step - original.leadSteps }));
+  }
+  return next;
 }
 
 function parseQuizVerdict(value: unknown, fallback: SessionQuizVerdict): SessionQuizVerdict {

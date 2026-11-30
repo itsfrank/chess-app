@@ -202,6 +202,7 @@ Grades a user's move attempt or manages the active Fog-of-War quiz (`expectedVer
 - `{ "expectedVersion": N, "action": "next" }` — advances to the next active quiz in a multi-quiz set
 - `{ "expectedVersion": N, "action": "select", "index": 0 }` — switches to a specific 0-based quiz in the set
 - `{ "expectedVersion": N, "action": "dismiss" }` — clears the quiz / quiz set and returns to normal study
+- `{ "expectedVersion": N, "action": "fromStart", "enabled": true }` — the user's **From move 1** toggle: every quiz with a lead-in line (its `moves`, or the mainline reaching its `fen`) is replayed from the first move, with the user's side of the opening as extra graded steps. Unfinished quizzes restart, and the original base is kept in `quiz.fromStart` so turning it off restores it. `quizSet.fromStart` is `true` while it's on.
 
 > Note: `POST /api/sessions/:id/quiz` emits `type: "quiz"` on `/events` (for polling agents), but **does not trigger outbound webhooks**. Outbound webhooks fire **only** on `user.message` (e.g. when the user clicks **Send results**, clicks **Ask coach**, or sends a message from the board composer).
 

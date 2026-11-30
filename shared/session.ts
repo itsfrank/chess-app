@@ -154,6 +154,19 @@ export type SessionQuiz = {
   hintsRevealed: number;
   attempts: SessionQuizAttempt[];
   solutionNote?: string;
+  /**
+   * Present while the set's "From move 1" mode is on: the quiz then starts at the first move of
+   * its lead-in line, with `leadSteps` extra steps (`leadPlies` extra moves) prepended. Holds the
+   * original base so the mode can be turned off again.
+   */
+  fromStart?: {
+    leadSteps: number;
+    leadPlies: number;
+    baseFen: string;
+    baseLabel: string;
+    leadStartFen?: string;
+    leadMoves?: string[];
+  };
 };
 
 export type SessionContextLine = {
@@ -212,6 +225,8 @@ export type SessionQuizSet = {
   /** 0-based index of the currently focused quiz inside `items`. */
   current: number;
   items: SessionQuiz[];
+  /** User toggle: every quiz with a known lead-in line is played from move 1. */
+  fromStart?: boolean;
 };
 
 export type SessionQuizActionRequest =
@@ -228,6 +243,7 @@ export type SessionQuizActionRequest =
   | { expectedVersion: number; action: 'reset' }
   | { expectedVersion: number; action: 'next' }
   | { expectedVersion: number; action: 'select'; index: number }
+  | { expectedVersion: number; action: 'fromStart'; enabled: boolean }
   | { expectedVersion: number; action: 'dismiss' };
 
 export type SessionMessageDeliveryStatus = 'queued' | 'sending' | 'delivered' | 'failed';
@@ -368,7 +384,7 @@ export type SessionEvent =
       actor: SessionActor;
       type: 'quiz';
       quizId: string;
-      action: 'attempt' | 'hint' | 'reveal' | 'reset' | 'next' | 'select' | 'dismiss';
+      action: 'attempt' | 'hint' | 'reveal' | 'reset' | 'next' | 'select' | 'dismiss' | 'fromStart';
       san?: string;
       verdict?: SessionQuizVerdict | 'unexpected';
       status?: 'active' | 'solved' | 'revealed' | 'dismissed';

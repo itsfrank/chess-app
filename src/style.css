@@ -3366,6 +3366,53 @@ main.is-resizing .sidebar-resizer::after {
   background: #ffffff09;
   color: var(--muted);
 }
+.quiz-from-start-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 2px 4px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: #ffffff09;
+  color: var(--muted);
+  transition:
+    color 0.12s ease,
+    background 0.12s ease;
+}
+.quiz-from-start-toggle i {
+  position: relative;
+  width: 20px;
+  height: 11px;
+  border-radius: 999px;
+  background: #ffffff1f;
+  transition: background 0.12s ease;
+}
+.quiz-from-start-toggle i::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--soft);
+  transition: transform 0.12s ease;
+}
+.quiz-from-start-toggle:hover {
+  color: var(--ink);
+  background: #ffffff12;
+}
+.quiz-from-start-toggle.is-on {
+  color: var(--gold);
+  background: #d9c48a14;
+}
+.quiz-from-start-toggle.is-on i {
+  background: #d9c48a66;
+}
+.quiz-from-start-toggle.is-on i::after {
+  transform: translateX(9px);
+  background: var(--gold);
+}
 .quiz-collapse-btn,
 .quiz-close-btn {
   display: inline-grid;

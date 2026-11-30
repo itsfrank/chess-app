@@ -1047,6 +1047,7 @@ export function Workspace() {
         item.prompt.length > promptMax
           ? `${item.prompt.slice(0, promptMax - 1).trimEnd()}…`
           : item.prompt;
+      if (item.fromStart) stats.push('from move 1');
       return `${status} (${stats.join(', ')}) — ${promptSnippet}`;
     };
 
@@ -1734,6 +1735,14 @@ export function Workspace() {
               onReset={() => {
                 setQuizView({ quizId: activeQuiz.id, step: 0, browsingAway: false });
                 void session.quizReset();
+              }}
+              fromStart={!!activeQuizSet?.fromStart}
+              canFromStart={!!activeQuiz.fromStart || (quizLead?.moves.length ?? 0) >= 2}
+              onToggleFromStart={enabled => {
+                setProseLine(null);
+                if (activeLine) void session.selectLine(null);
+                setQuizView({ quizId: activeQuiz.id, step: 0, browsingAway: false });
+                void session.quizFromStart(enabled);
               }}
               onDismiss={() => {
                 setQuizView({ quizId: '', step: null, browsingAway: false });

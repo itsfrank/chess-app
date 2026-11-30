@@ -722,6 +722,104 @@ describe('SessionManager', () => {
     expect(s8.moves).toHaveLength(15);
   });
 
+  it('toggles "From move 1" across a quiz set and restores the original quizzes', () => {
+    const manager = new SessionManager();
+    const s = manager.create('u1');
+    const s2 = manager.setState(
+      'u1',
+      s.id,
+      {
+        expectedVersion: s.version,
+        quizzes: [
+          {
+            prompt: 'Punish 3. Nxe5?',
+            moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Nxe5'],
+            solution: ['Nxe5'],
+          },
+          {
+            prompt: 'Strike the center in the Sicilian',
+            moves: ['e4', 'c5', 'Nf3', 'd6'],
+            solution: ['d4', 'cxd4', 'Nxd4'],
+          },
+        ],
+      },
+      'agent',
+    );
+    const solved = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s2.version, action: 'attempt', san: 'Nxe5' },
+      'user',
+    );
+    expect(solved.quiz?.status).toBe('solved');
+
+    const on = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: solved.version, action: 'fromStart', enabled: true },
+      'user',
+    );
+    expect(on.quizSet?.fromStart).toBe(true);
+    // Black quiz: White's 1. e4 stays as the lead-in; Black plays 1...e5 and 2...Nc6 first.
+    const black = on.quizSet!.items[0]!;
+    expect(black.status).toBe('solved');
+    expect(black.baseLabel).toBe('After 1. e4');
+    expect(black.leadMoves).toEqual(['e4']);
+    expect(black.steps.map(step => step.answers[0]!.san)).toEqual(['e5', 'Nc6', 'Nxe5']);
+    expect(black.solutionMoves).toEqual(['e5', 'Nf3', 'Nc6', 'Nxe5', 'Nxe5']);
+    expect(black.playedMoves).toEqual(['e5', 'Nf3', 'Nc6', 'Nxe5', 'Nxe5']);
+    expect(black.step).toBe(3);
+    expect(black.attempts[0]).toMatchObject({ step: 2, san: 'Nxe5' });
+    // White quiz starts at the initial position.
+    const white = on.quizSet!.items[1]!;
+    expect(white.baseLabel).toBe('Start');
+    expect(white.leadMoves).toBeUndefined();
+    expect(white.steps.map(step => step.answers[0]!.san)).toEqual(['e4', 'Nf3', 'd4', 'Nxd4']);
+
+    const selected = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: on.version, action: 'select', index: 1 },
+      'user',
+    );
+    const e4 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: selected.version, action: 'attempt', san: 'e4' },
+      'user',
+    );
+    expect(e4.quiz?.playedMoves).toEqual(['e4', 'c5']);
+    expect(e4.quiz?.step).toBe(1);
+
+    const off = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: e4.version, action: 'fromStart', enabled: false },
+      'user',
+    );
+    expect(off.quizSet?.fromStart).toBeUndefined();
+    const restoredBlack = off.quizSet!.items[0]!;
+    expect(restoredBlack).toMatchObject({
+      status: 'solved',
+      baseLabel: 'After 3. Nxe5',
+      leadMoves: ['e4', 'e5', 'Nf3', 'Nc6', 'Nxe5'],
+      solutionMoves: ['Nxe5'],
+      playedMoves: ['Nxe5'],
+      step: 1,
+    });
+    expect(restoredBlack.fromStart).toBeUndefined();
+    expect(restoredBlack.attempts[0]).toMatchObject({ step: 0, san: 'Nxe5' });
+    // The unfinished quiz restarts at its original position.
+    expect(off.quiz).toMatchObject({
+      status: 'active',
+      step: 0,
+      playedMoves: [],
+      solutionMoves: ['d4', 'cxd4', 'Nxd4'],
+      baseLabel: 'After 2...d6',
+    });
+    expect(off.quiz?.steps).toHaveLength(2);
+  });
+
   it('supports multi-quiz decks with lead-in moves, next/select navigation, and mid-drill coach replies', () => {
     const manager = new SessionManager();
     const s = manager.create('u1');
