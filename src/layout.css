@@ -680,11 +680,19 @@ main.agent .workspace {
   grid-template-rows: auto minmax(0, 1fr);
 }
 @media (min-width: 860px) {
-  main.agent.has-sidebar-width {
-    --companion-min: min(var(--sidebar-width), max(280px, 100vw - 390px));
+  /*
+   * User-set total width for the board + sidebar pair: it stays centered (so the margins
+   * shrink or grow equally) and the sidebar fills whatever the board leaves inside it. The
+   * board's width term then keeps at least 280px for the sidebar within that total.
+   */
+  main.agent.has-workspace-width {
+    --companion-min: calc(100vw - min(var(--workspace-width), 100vw) + 280px);
   }
-  main.agent.has-sidebar-width .workspace {
-    grid-template-columns: auto var(--companion-min);
+  main.agent.has-workspace-width .workspace {
+    width: min(var(--workspace-width), 100%);
+    margin-inline: auto;
+    grid-template-columns: auto minmax(280px, 1fr);
+    justify-content: stretch;
   }
 }
 .board-tall-probe {
@@ -730,6 +738,11 @@ main.is-resizing-board {
   margin-left: -6px;
   cursor: col-resize;
   touch-action: none;
+}
+.outer-resizer {
+  justify-self: end;
+  margin-left: 0;
+  margin-right: -6px;
 }
 main.is-resizing {
   cursor: col-resize;
