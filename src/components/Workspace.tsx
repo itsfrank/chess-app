@@ -20,7 +20,7 @@ import type {
 } from '../../shared/session';
 import { STANDARD_START_FEN } from '../../shared/session';
 import { analysisArrows } from '../analysis';
-import { externalAnalysisLinks, withMainlinePrefix, type MovePath } from '../analysisLinks';
+import { externalAnalysisLinks, withMainlinePrefix, type AnalysisLine } from '../analysisLinks';
 import {
   capturedMaterial,
   gameResult,
@@ -346,41 +346,36 @@ export function Workspace() {
   const shownFen = shownGame.fen();
 
   /**
-   * Start position + moves reaching the shown position, extended back through the mainline,
-   * for external analysis links. Called lazily when the Analyze menu opens.
+   * The whole line containing the shown position (extended back through the mainline) and how
+   * far along it the board is, for external analysis links: the user can step back and forward.
+   * Called lazily when the Analyze menu opens.
    */
-  const resolveShownPath = (): MovePath | null => {
+  const resolveShownLine = (): AnalysisLine | null => {
     if (activeOptimistic || !state) return null;
     const mainline = { startFen: state.startFen, moves: state.moves };
+    /** `line` from `baseFen`, `step` moves in, prefixed with the mainline moves reaching it. */
+    const along = (baseFen: string, line: readonly string[], step: number): AnalysisLine => {
+      const full = withMainlinePrefix(baseFen, line, mainline);
+      return { ...full, ply: full.moves.length - line.length + step };
+    };
     if (activeLine && state.activeLine) {
-      return withMainlinePrefix(
-        activeLine.baseFen,
-        activeLine.moves.slice(0, state.activeLine.step),
-        mainline,
-      );
+      return along(activeLine.baseFen, activeLine.moves, state.activeLine.step);
     }
     if (activeProseLine) {
-      return withMainlinePrefix(
-        activeProseLine.baseFen,
-        activeProseLine.moves.slice(0, activeProseLine.step),
-        mainline,
-      );
+      return along(activeProseLine.baseFen, activeProseLine.moves, activeProseLine.step);
     }
     if (viewingQuiz && activeQuiz) {
+      // While a quiz is active `quizLineMoves` holds only what was played, so nothing is spoiled.
       if (quizLead) {
-        const moves =
-          quizStep <= 0
-            ? quizLead.moves.slice(0, quizLead.moves.length + quizStep)
-            : [...quizLead.moves, ...quizLineMoves.slice(0, quizStep)];
-        return withMainlinePrefix(quizLead.startFen, moves, mainline);
+        return along(
+          quizLead.startFen,
+          [...quizLead.moves, ...quizLineMoves],
+          quizLead.moves.length + quizStep,
+        );
       }
-      return withMainlinePrefix(
-        activeQuiz.baseFen,
-        quizLineMoves.slice(0, Math.max(0, quizStep)),
-        mainline,
-      );
+      return along(activeQuiz.baseFen, quizLineMoves, Math.max(0, quizStep));
     }
-    return { startFen: state.startFen, moves: state.moves.slice(0, state.ply) };
+    return { startFen: state.startFen, moves: state.moves, ply: state.ply };
   };
   const flipped = state?.orientation === 'black';
   const result = gameResult(shownGame);
@@ -1586,7 +1581,7 @@ export function Workspace() {
             <div className="player">
               {seat(flipped ? 'white' : 'black')}
               <div className="board-top-right">
-                <OpenInMenu fen={shownFen} flipped={flipped} resolvePath={resolveShownPath} />
+                <OpenInMenu fen={shownFen} flipped={flipped} resolvePath={resolveShownLine} />
               </div>
             </div>
 
@@ -2250,8 +2245,8 @@ function OpenInMenu({
 }: {
   fen: string;
   flipped: boolean;
-  /** Moves leading to `fen`, so the external board can step back through them. */
-  resolvePath: () => MovePath | null;
+  /** The line through `fen`, so the external board can step back and forward through it. */
+  resolvePath: () => AnalysisLine | null;
 }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);

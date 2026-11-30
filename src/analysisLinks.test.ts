@@ -45,26 +45,43 @@ describe('withMainlinePrefix', () => {
 });
 
 describe('externalAnalysisLinks', () => {
-  it('passes the whole line and jumps Lichess to the last move', () => {
+  const pgn = encodeURIComponent('1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6');
+
+  it('passes the whole line and opens both sites on the shown move', () => {
     const links = externalAnalysisLinks('ignored', true, {
       startFen: STANDARD_START_FEN,
       moves: NAJDORF,
+      ply: 7,
     });
-    const pgn = encodeURIComponent('1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6');
-    expect(links.lichess).toBe(`https://lichess.org/analysis/pgn/${pgn}?color=black#10`);
-    expect(links.chessCom).toBe(`https://www.chess.com/analysis?pgn=${pgn}&flip=true`);
+    expect(links.lichess).toBe(`https://lichess.org/analysis/pgn/${pgn}?color=black#7`);
+    expect(links.chessCom).toBe(`https://www.chess.com/analysis?pgn=${pgn}&flip=true&move=6`);
   });
 
-  it('counts the Lichess ply from a custom start position', () => {
-    expect(
-      externalAnalysisLinks('ignored', false, { startFen: RUY_FEN, moves: ['Bb5', 'a6'] }).lichess,
-    ).toMatch(/#6$/);
+  it('opens at the start (no Chess.com move) when no move has been played yet', () => {
+    const links = externalAnalysisLinks('ignored', false, {
+      startFen: STANDARD_START_FEN,
+      moves: NAJDORF,
+      ply: 0,
+    });
+    expect(links.chessCom).toBe(`https://www.chess.com/analysis?pgn=${pgn}&flip=false`);
+    expect(links.lichess).toMatch(/#0$/);
+  });
+
+  it('counts the Lichess ply from a custom start but Chess.com from the first move', () => {
+    const links = externalAnalysisLinks('ignored', false, {
+      startFen: RUY_FEN,
+      moves: ['Bb5', 'a6', 'Ba4'],
+      ply: 2,
+    });
+    expect(links.lichess).toMatch(/#6$/);
+    expect(links.chessCom).toMatch(/&move=1$/);
   });
 
   it('falls back to the FEN when there are no moves', () => {
     const links = externalAnalysisLinks(STANDARD_START_FEN, false, {
       startFen: STANDARD_START_FEN,
       moves: [],
+      ply: 0,
     });
     expect(links.lichess).toBe(
       `https://lichess.org/analysis/${STANDARD_START_FEN.replace(/ /g, '_')}?color=white`,

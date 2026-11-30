@@ -1,8 +1,11 @@
 import { Chess } from 'chess.js';
 import { STANDARD_START_FEN } from '../shared/session';
 
-/** A start position plus the SAN moves that reach the position being shown. */
+/** A start position plus SAN moves (the line containing the position being shown). */
 export type MovePath = { startFen: string; moves: readonly string[] };
+
+/** A line plus how many of its moves lead to the shown position (later ones are "future"). */
+export type AnalysisLine = MovePath & { ply: number };
 
 /**
  * Prefixes a line that starts at `baseFen` with the mainline moves that reach it, so an
@@ -63,26 +66,29 @@ export function pathToPgn(path: MovePath): string | null {
 }
 
 /**
- * Chess.com and Lichess analysis links for the shown position. With a move path, both get the
- * whole line so the user can step back through it (Lichess opens on the last move; Chess.com
- * opens at the start). Without one, they get the bare FEN.
+ * Chess.com and Lichess analysis links for the shown position. With a line, both get every
+ * move of it (earlier and later ones) and open on the shown position, so the user can step
+ * either way. Without one, they get the bare FEN.
  */
 export function externalAnalysisLinks(
   fen: string,
   flipped: boolean,
-  path: MovePath | null,
+  line: AnalysisLine | null,
 ): { chessCom: string; lichess: string } {
-  const pgn = path && path.moves.length > 0 ? pathToPgn(path) : null;
-  if (!pgn || !path) {
+  const pgn = line && line.moves.length > 0 ? pathToPgn(line) : null;
+  if (!pgn || !line) {
     return {
       chessCom: `https://www.chess.com/analysis?fen=${encodeURIComponent(fen)}&flip=${flipped ? 'true' : 'false'}`,
       lichess: `https://lichess.org/analysis/${fen.trim().replace(/\s+/g, '_')}?color=${flipped ? 'black' : 'white'}`,
     };
   }
-  const lastPly = plyOfFen(path.startFen) + path.moves.length;
+  const ply = Math.max(0, Math.min(line.ply, line.moves.length));
   const encoded = encodeURIComponent(pgn);
+  // Chess.com's `move` is the 0-based index of the last move played (omitted: start position);
+  // Lichess's `#N` is the absolute half-move number, counted from the game's first move.
+  const chessComMove = ply > 0 ? `&move=${ply - 1}` : '';
   return {
-    chessCom: `https://www.chess.com/analysis?pgn=${encoded}&flip=${flipped ? 'true' : 'false'}`,
-    lichess: `https://lichess.org/analysis/pgn/${encoded}?color=${flipped ? 'black' : 'white'}#${lastPly}`,
+    chessCom: `https://www.chess.com/analysis?pgn=${encoded}&flip=${flipped ? 'true' : 'false'}${chessComMove}`,
+    lichess: `https://lichess.org/analysis/pgn/${encoded}?color=${flipped ? 'black' : 'white'}#${plyOfFen(line.startFen) + ply}`,
   };
 }
