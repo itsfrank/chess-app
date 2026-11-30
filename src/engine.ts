@@ -9,7 +9,9 @@ export const STOCKFISH_LABEL = 'Stockfish 19 (WASM)';
 const INFO = /info depth (\d+).*?multipv (\d+).*?score (cp|mate) (-?\d+)(.*?) pv (.+)/;
 const SCORE_INFO = /info depth (\d+).*? score (cp|mate) (-?\d+)(?:\s+(lowerbound|upperbound))?/;
 const MAX_CONTINUATION = 10;
-const MULTI_PV = 3;
+export const DEFAULT_ENGINE_LINES = 3;
+export const MAX_ENGINE_LINES = 12;
+const MULTI_PV = DEFAULT_ENGINE_LINES;
 const SCAN_MULTI_PV = 2;
 const CACHE_LIMIT = 500;
 const EVAL_CACHE_LIMIT = 2000;
@@ -171,6 +173,7 @@ class BrowserStockfish {
   private readyWaiters: { resolve: () => void; reject: (err: Error) => void }[] = [];
   private active: ActiveSearch | null = null;
   private queue: Promise<void> = Promise.resolve();
+  private currentMultiPv = MULTI_PV;
   private readonly cache = new Map<string, Analysis>();
 
   cached(fen: string): Analysis | undefined {
@@ -179,7 +182,12 @@ class BrowserStockfish {
 
   analyze(
     fen: string,
-    options: { targetDepth: number; movetimeMs: number; onUpdate: (analysis: Analysis) => void },
+    options: {
+      targetDepth: number;
+      movetimeMs: number;
+      multiPv?: number;
+      onUpdate: (analysis: Analysis) => void;
+    },
     signal: AbortSignal,
   ): Promise<Analysis | null> {
     const board = new Chess(fen);
@@ -189,11 +197,19 @@ class BrowserStockfish {
       return Promise.resolve(term);
     }
 
+    const requestedMultiPv = Math.max(
+      1,
+      Math.min(MAX_ENGINE_LINES, Math.round(options.multiPv ?? MULTI_PV)),
+    );
+    const expected = Math.min(requestedMultiPv, board.moves().length);
+
     const key = engineCacheKey(fen);
     const hit = this.cache.get(key);
     if (hit) {
       options.onUpdate(hit);
-      if (hit.depth >= options.targetDepth) return Promise.resolve(hit);
+      if (hit.depth >= options.targetDepth && hit.moves.length >= expected) {
+        return Promise.resolve(hit);
+      }
     }
 
     if (this.active && !this.active.aborted) {
@@ -201,7 +217,7 @@ class BrowserStockfish {
       this.worker?.postMessage('stop');
     }
 
-    const expected = Math.min(MULTI_PV, board.moves().length);
+    const needsMoreLines = !hit || hit.moves.length < expected;
 
     const run = this.queue.then(async (): Promise<Analysis | null> => {
       if (signal.aborted) return null;
@@ -210,6 +226,13 @@ class BrowserStockfish {
       // Explicit barrier: guarantees any prior search has fully finished before starting a new `go`.
       await this.syncReady();
       if (signal.aborted) return null;
+
+      if (this.currentMultiPv !== requestedMultiPv) {
+        this.worker!.postMessage(`setoption name MultiPV value ${requestedMultiPv}`);
+        this.currentMultiPv = requestedMultiPv;
+        await this.syncReady();
+        if (signal.aborted) return null;
+      }
 
       return new Promise<Analysis | null>(resolve => {
         let settled = false;
@@ -230,7 +253,7 @@ class BrowserStockfish {
           key,
           expected,
           byDepth: new Map(),
-          bestPublishedDepth: hit?.depth ?? 0,
+          bestPublishedDepth: needsMoreLines ? 0 : (hit?.depth ?? 0),
           timer: null,
           abortTimer: null,
           onUpdate: analysis => {
@@ -278,7 +301,13 @@ class BrowserStockfish {
       ...(analysis.moves[1] ? { second: analysis.moves[1].evaluation } : {}),
     });
     const existing = this.cache.get(key);
-    if (existing && existing.depth > analysis.depth) return;
+    if (
+      existing &&
+      existing.moves.length >= analysis.moves.length &&
+      existing.depth > analysis.depth
+    ) {
+      return;
+    }
     if (this.cache.size >= CACHE_LIMIT && !existing) {
       const oldest = this.cache.keys().next().value;
       if (oldest !== undefined) this.cache.delete(oldest);
@@ -323,6 +352,7 @@ class BrowserStockfish {
 
   private handleLine(line: string) {
     if (line === 'uciok') {
+      this.currentMultiPv = MULTI_PV;
       this.worker?.postMessage(`setoption name MultiPV value ${MULTI_PV}`);
       this.worker?.postMessage('setoption name Hash value 32');
       this.worker?.postMessage('isready');
@@ -375,6 +405,7 @@ class BrowserStockfish {
     this.worker?.terminate();
     this.worker = null;
     this.readyPromise = null;
+    this.currentMultiPv = MULTI_PV;
     const err = error ?? new Error('Stockfish worker restarted.');
     for (const waiter of this.readyWaiters.splice(0)) waiter.reject(err);
     this.active?.done();

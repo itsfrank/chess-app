@@ -6,8 +6,10 @@ import {
   buildPositionSnapshots,
   parseProseMentions,
   previewMovesFromFen,
+  recordKnownArrows,
   SQUARE_PREVIEW_COLOR,
   WHITE_PREVIEW_COLOR,
+  type KnownReplyArrows,
   type PositionSnapshot,
   type ProsePositionContext,
 } from './proseMoves';
@@ -359,5 +361,149 @@ describe('parseProseMentions', () => {
     ]);
     expect(prefix.map(a => a.step)).toEqual([1, 2, 3, 4, 5]);
     expect(prefix.map(a => a.piece)).toEqual(['p', 'p', 'q', 'r', 'b']);
+  });
+
+  it('resolves blocked/hypothetical piece moves via reply-wide knownArrows without step badges', () => {
+    const game = new Chess();
+    for (const san of [
+      'd4',
+      'Nf6',
+      'c4',
+      'c5',
+      'd5',
+      'b5',
+      'b3',
+      'bxc4',
+      'bxc4',
+      'g6',
+      'Nc3',
+      'Bg7',
+      'Nf3',
+      'd6',
+    ]) {
+      game.move(san);
+    }
+    const baseFen = game.fen(); // White to move on move 8 (c1 bishop still blocks d1-a1)
+    const context: ProsePositionContext = { baseFen, basePly: 14 };
+    const snapshots = buildPositionSnapshots(context);
+    const known: KnownReplyArrows = new Map();
+
+    // Legally resolve "8. Bf4 Nxd5 9. Nxd5 Bxa1 10. Qxa1!"
+    const lineMentions = parseProseMentions(
+      '8. Bf4 Nxd5 9. Nxd5 Bxa1 10. Qxa1!',
+      context,
+      [],
+      snapshots,
+      undefined,
+      known,
+    );
+    expect(lineMentions).toHaveLength(1);
+    recordKnownArrows(known, lineMentions);
+
+    // Blocked standalone "Qxa1" mentions now resolve cleanly as White Qd1 -> a1 without step badge
+    const blocked = parseProseMentions(
+      "Because White's c1 bishop is still home blocking Qxa1, check Qxa1 before taking!",
+      context,
+      [],
+      snapshots,
+      undefined,
+      known,
+    );
+    const qxa1Mentions = blocked.filter(m => m.raw === 'Qxa1');
+    expect(qxa1Mentions).toHaveLength(2);
+    for (const m of qxa1Mentions) {
+      expect(m).toMatchObject({
+        kind: 'move',
+        moves: ['Qxa1'],
+        clickable: false,
+        arrows: [
+          {
+            from: 'd1',
+            to: 'a1',
+            color: WHITE_PREVIEW_COLOR,
+            side: 'white',
+            san: 'Qxa1',
+            piece: 'q',
+          },
+        ],
+      });
+      expect(m.arrows[0]?.step).toBeUndefined();
+    }
+  });
+
+  it('resolves multi-opening post-quiz debrief lines via retained quizContextLines with exact origin FENs', () => {
+    // Anchor board is an unrelated 3. e3 sideline (4...g6), while quizContextLines hold Benko lines.
+    const anchor = new Chess();
+    for (const san of ['d4', 'Nf6', 'c4', 'c5', 'e3', 'cxd4', 'exd4', 'g6']) anchor.move(san);
+    const startFen = new Chess().fen();
+
+    const f3Benko = new Chess();
+    for (const san of ['d4', 'Nf6', 'c4', 'c5', 'd5', 'b5', 'cxb5', 'a6']) f3Benko.move(san);
+    const beforeF3Fen = f3Benko.fen();
+
+    const context: ProsePositionContext = {
+      baseFen: anchor.fen(),
+      basePly: 8,
+      startFen,
+      moves: ['d4', 'Nf6', 'c4', 'c5', 'e3', 'cxd4', 'exd4', 'g6'],
+      lines: [
+        {
+          id: 'quizctx-f3',
+          baseFen: startFen,
+          basePly: 0,
+          moves: [
+            'd4',
+            'Nf6',
+            'c4',
+            'c5',
+            'd5',
+            'b5',
+            'cxb5',
+            'a6',
+            'f3',
+            'axb5',
+            'e4',
+            'Qa5+',
+            'Bd2',
+            'b4',
+          ],
+        },
+        {
+          id: 'quizctx-b3',
+          baseFen: startFen,
+          basePly: 0,
+          moves: ['d4', 'Nf6', 'c4', 'c5', 'd5', 'b5', 'b3', 'bxc4', 'bxc4'],
+        },
+      ],
+    };
+    const snapshots = buildPositionSnapshots(context);
+    const recent: ReturnType<typeof buildPositionSnapshots> = [];
+
+    const line1 = parseProseMentions('5. f3 axb5 6. e4', context, recent, snapshots);
+    expect(line1).toHaveLength(1);
+    expect(line1[0]).toMatchObject({
+      kind: 'line',
+      moves: ['f3', 'axb5', 'e4'],
+      fen: beforeF3Fen,
+      clickable: true,
+    });
+
+    const followUp = parseProseMentions('6...Qa5+! 7. Bd2 b4!', context, recent, snapshots);
+    expect(followUp).toHaveLength(1);
+    expect(followUp[0]).toMatchObject({
+      kind: 'line',
+      moves: ['Qa5+', 'Bd2', 'b4'],
+      clickable: true,
+    });
+    expect(followUp[0]!.fen).not.toBe(anchor.fen());
+
+    const move4Split = parseProseMentions('4...bxc4!', context, [], snapshots);
+    expect(move4Split).toHaveLength(1);
+    expect(move4Split[0]).toMatchObject({
+      kind: 'move',
+      moves: ['bxc4'],
+      clickable: true,
+    });
+    expect(move4Split[0]!.fen).not.toBe(anchor.fen());
   });
 });

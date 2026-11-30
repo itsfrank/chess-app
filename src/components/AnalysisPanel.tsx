@@ -1,7 +1,13 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Chess } from 'chess.js';
 import type { Analysis, Evaluation, ExplorerResult } from '../../shared/protocol';
 import { formatLine, lineColors, scoreText, whiteShare } from '../analysis';
-import { STOCKFISH_LABEL, STOCKFISH_LICENSE_URL, STOCKFISH_SOURCE_URL } from '../engine';
+import {
+  MAX_ENGINE_LINES,
+  STOCKFISH_LABEL,
+  STOCKFISH_LICENSE_URL,
+  STOCKFISH_SOURCE_URL,
+} from '../engine';
 import type { AnalysisState, AnalysisTab } from '../hooks/useAnalysis';
 import { previewMovesFromFen } from '../proseMoves';
 import { ExplorerRatingPicker, formatRatingRange } from './ExplorerRatingPicker';
@@ -106,7 +112,18 @@ export function AnalysisPanel({
   onPlayLine?: (moves: string[], step: number) => void;
   onHoverPreview?: (preview: MentionPreview | null) => void;
 }) {
-  const { tab, setTab, engine, explorer, retry, showArrows, setShowArrows } = analysis;
+  const {
+    tab,
+    setTab,
+    engine,
+    engineLines,
+    showMoreEngineLines,
+    resetEngineLines,
+    explorer,
+    retry,
+    showArrows,
+    setShowArrows,
+  } = analysis;
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [eloOpen, setEloOpen] = useState(false);
   const eloWrapRef = useRef<HTMLDivElement>(null);
@@ -243,6 +260,11 @@ export function AnalysisPanel({
               <EngineLines
                 fen={fen}
                 analysis={engine.data!}
+                engineLines={engineLines}
+                engineEnabled={engineEnabled}
+                running={!!engine.running}
+                onShowMore={showMoreEngineLines}
+                onShowLess={resetEngineLines}
                 onPlayLine={onPlayLine}
                 onHoverPreview={onHoverPreview}
               />
@@ -334,18 +356,42 @@ export function AnalysisPanel({
 function EngineLines({
   fen,
   analysis,
+  engineLines,
+  engineEnabled,
+  running,
+  onShowMore,
+  onShowLess,
   onPlayLine,
   onHoverPreview,
 }: {
   fen: string;
   analysis: Analysis;
+  engineLines: number;
+  engineEnabled: boolean;
+  running: boolean;
+  onShowMore: () => void;
+  onShowLess: () => void;
   onPlayLine?: (moves: string[], step: number) => void;
   onHoverPreview?: (preview: MentionPreview | null) => void;
 }) {
   const [hovered, setHovered] = useState<{ line: number; ply: number } | null>(null);
+  const legalMoveCount = useMemo(() => {
+    try {
+      return new Chess(fen).moves().length;
+    } catch {
+      return 0;
+    }
+  }, [fen]);
 
   if (!analysis.moves.length)
     return <div className="analysis-message">Game over · no legal moves</div>;
+
+  const visibleMoves = analysis.moves.slice(0, engineLines);
+  const maxLines = Math.min(MAX_ENGINE_LINES, legalMoveCount);
+  const remaining = Math.max(0, maxLines - engineLines);
+  const canShowMore = remaining > 0 && (engineEnabled || analysis.moves.length > engineLines);
+  const canShowLess = engineLines > SHOWN_LINES;
+  const computingMore = running && visibleMoves.length < Math.min(engineLines, maxLines);
 
   const previewPrefix = (lineIndex: number, continuation: readonly string[], ply: number) => {
     setHovered({ line: lineIndex, ply });
@@ -359,49 +405,93 @@ function EngineLines({
     onHoverPreview?.(null);
   };
 
-  return analysis.moves.slice(0, SHOWN_LINES).map((line, index) => (
-    <div className="analysis-line engine-line" key={index}>
-      <i className="dot" style={{ background: lineColors[index] }} aria-hidden="true" />
-      <b>{scoreText(line.evaluation)}</b>
-      <span onMouseLeave={clearPreview}>
-        {formatLine(fen, line.continuation).map((move, ply) => {
-          const isPreviewed = hovered !== null && hovered.line === index && ply <= hovered.ply;
-          const className = [
-            'line-move',
-            ply === 0 ? 'first-move' : '',
-            isPreviewed ? 'is-previewed' : '',
-          ]
-            .filter(Boolean)
-            .join(' ');
-          return onPlayLine ? (
-            <button
-              key={ply}
-              type="button"
-              className={className}
-              title="Play this line on the board"
-              onMouseEnter={() => previewPrefix(index, line.continuation, ply)}
-              onFocus={() => previewPrefix(index, line.continuation, ply)}
-              onBlur={clearPreview}
-              onClick={() => {
-                clearPreview();
-                onPlayLine(line.continuation, ply + 1);
-              }}
-            >
-              {move}
-            </button>
-          ) : (
-            <span
-              key={ply}
-              className={className}
-              onMouseEnter={() => previewPrefix(index, line.continuation, ply)}
-            >
-              {move}{' '}
-            </span>
+  return (
+    <>
+      <div
+        className={`explorer-moves-list${visibleMoves.length > SHOWN_LINES ? ' is-expanded' : ''}`}
+      >
+        {visibleMoves.map((line, index) => {
+          const dotColor = lineColors[index];
+          return (
+            <div className="analysis-line engine-line" key={index}>
+              <i
+                className={`dot${dotColor ? '' : ' is-extra'}`}
+                style={dotColor ? { background: dotColor } : undefined}
+                aria-hidden="true"
+              />
+              <b>{scoreText(line.evaluation)}</b>
+              <span onMouseLeave={clearPreview}>
+                {formatLine(fen, line.continuation).map((move, ply) => {
+                  const isPreviewed =
+                    hovered !== null && hovered.line === index && ply <= hovered.ply;
+                  const className = [
+                    'line-move',
+                    ply === 0 ? 'first-move' : '',
+                    isPreviewed ? 'is-previewed' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ');
+                  return onPlayLine ? (
+                    <button
+                      key={ply}
+                      type="button"
+                      className={className}
+                      title="Play this line on the board"
+                      onMouseEnter={() => previewPrefix(index, line.continuation, ply)}
+                      onFocus={() => previewPrefix(index, line.continuation, ply)}
+                      onBlur={clearPreview}
+                      onClick={() => {
+                        clearPreview();
+                        onPlayLine(line.continuation, ply + 1);
+                      }}
+                    >
+                      {move}
+                    </button>
+                  ) : (
+                    <span
+                      key={ply}
+                      className={className}
+                      onMouseEnter={() => previewPrefix(index, line.continuation, ply)}
+                    >
+                      {move}{' '}
+                    </span>
+                  );
+                })}
+              </span>
+            </div>
           );
         })}
-      </span>
-    </div>
-  ));
+      </div>
+      {(canShowMore || canShowLess || computingMore) && (
+        <div className="analysis-caption explorer-caption">
+          <span>
+            {computingMore
+              ? `Analyzing top ${Math.min(engineLines, maxLines)} lines…`
+              : `Top ${visibleMoves.length} of ${legalMoveCount} legal moves`}
+          </span>
+          <span className="explorer-more-actions">
+            {canShowMore && (
+              <button type="button" className="explorer-more-btn" onClick={onShowMore}>
+                Show more (+{Math.min(3, remaining)})
+              </button>
+            )}
+            {canShowLess && (
+              <button type="button" className="explorer-more-btn" onClick={onShowLess}>
+                Less
+              </button>
+            )}
+          </span>
+        </div>
+      )}
+    </>
+  );
+}
+
+function formatCompactGames(count: number): string {
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(count >= 10_000_000 ? 0 : 1)}M`;
+  if (count >= 10_000) return `${Math.round(count / 1_000)}k`;
+  if (count >= 1_000) return `${(count / 1_000).toFixed(1)}k`;
+  return String(count);
 }
 
 function ExplorerMoves({
@@ -417,6 +507,15 @@ function ExplorerMoves({
   onPlayLine?: (moves: string[], step: number) => void;
   onHoverPreview?: (preview: MentionPreview | null) => void;
 }) {
+  const [visibleState, setVisibleState] = useState<{ fen: string; count: number }>({
+    fen,
+    count: SHOWN_LINES,
+  });
+  const visibleCount = visibleState.fen === fen ? visibleState.count : SHOWN_LINES;
+  const visibleMoves = explorer.moves.slice(0, visibleCount);
+  const remaining = Math.max(0, explorer.moves.length - visibleCount);
+  const canShowLess = visibleCount > SHOWN_LINES;
+
   const previewMove = (san: string) => {
     if (!onHoverPreview) return;
     const arrows = previewMovesFromFen(fen, [san]);
@@ -428,43 +527,111 @@ function ExplorerMoves({
   return (
     <>
       {explorer.opening && <div className="analysis-opening">{explorer.opening.name}</div>}
-      {explorer.moves.length ? (
-        explorer.moves.slice(0, SHOWN_LINES).map((move, index) => (
-          <div className="analysis-line explorer-line" key={move.san}>
-            <i className="dot" style={{ background: lineColors[index] }} aria-hidden="true" />
-            {onPlayLine ? (
-              <button
-                type="button"
-                className="explorer-move"
-                title={`Play ${move.san} on the board`}
-                onMouseEnter={() => previewMove(move.san)}
-                onMouseLeave={clearPreview}
-                onFocus={() => previewMove(move.san)}
-                onBlur={clearPreview}
-                onClick={() => {
-                  clearPreview();
-                  onPlayLine([move.san], 1);
-                }}
-              >
-                {move.san}
-              </button>
-            ) : (
-              <b>{move.san}</b>
-            )}
-            <span className="frequency-bar" aria-hidden="true">
-              <i style={{ width: `${(move.frequency ?? 0) * 100}%` }} />
-            </span>
-            <span>{move.games.toLocaleString()}</span>
-            <strong>
-              {move.frequency === null ? '—' : `${(move.frequency * 100).toFixed(1)}%`}
-            </strong>
-          </div>
-        ))
+      {visibleMoves.length ? (
+        <div
+          className={`explorer-moves-list${visibleMoves.length > SHOWN_LINES ? ' is-expanded' : ''}`}
+        >
+          {visibleMoves.map((move, index) => {
+            const total = move.whiteWins + move.draws + move.blackWins;
+            const whiteExact = total > 0 ? (move.whiteWins / total) * 100 : 0;
+            const drawExact = total > 0 ? (move.draws / total) * 100 : 0;
+            const blackExact = total > 0 ? (move.blackWins / total) * 100 : 0;
+            const whitePct = Math.round(whiteExact);
+            const drawPct = Math.round(drawExact);
+            const blackPct = total > 0 ? Math.max(0, 100 - whitePct - drawPct) : 0;
+            const wdlTitle =
+              total > 0
+                ? `White ${whitePct}% (${move.whiteWins.toLocaleString()}) · Draw ${drawPct}% (${move.draws.toLocaleString()}) · Black ${blackPct}% (${move.blackWins.toLocaleString()})`
+                : 'No completed games';
+            const dotColor = lineColors[index];
+
+            return (
+              <div className="analysis-line explorer-line" key={move.san}>
+                <i
+                  className={`dot${dotColor ? '' : ' is-extra'}`}
+                  style={dotColor ? { background: dotColor } : undefined}
+                  aria-hidden="true"
+                />
+                {onPlayLine ? (
+                  <button
+                    type="button"
+                    className="explorer-move"
+                    title={`Play ${move.san} on the board`}
+                    onMouseEnter={() => previewMove(move.san)}
+                    onMouseLeave={clearPreview}
+                    onFocus={() => previewMove(move.san)}
+                    onBlur={clearPreview}
+                    onClick={() => {
+                      clearPreview();
+                      onPlayLine([move.san], 1);
+                    }}
+                  >
+                    {move.san}
+                  </button>
+                ) : (
+                  <b>{move.san}</b>
+                )}
+                <strong className="explorer-freq">
+                  {move.frequency === null ? '—' : `${(move.frequency * 100).toFixed(0)}%`}
+                </strong>
+                <span className="explorer-games" title={`${move.games.toLocaleString()} games`}>
+                  {formatCompactGames(move.games)}
+                </span>
+                <span className="explorer-wdl" title={wdlTitle} aria-label={wdlTitle}>
+                  {whiteExact > 0 && (
+                    <span className="wdl-seg is-white" style={{ width: `${whiteExact}%` }}>
+                      {whitePct >= 18 ? `${whitePct}%` : ''}
+                    </span>
+                  )}
+                  {drawExact > 0 && (
+                    <span className="wdl-seg is-draw" style={{ width: `${drawExact}%` }}>
+                      {drawPct >= 18 ? `${drawPct}%` : ''}
+                    </span>
+                  )}
+                  {blackExact > 0 && (
+                    <span className="wdl-seg is-black" style={{ width: `${blackExact}%` }}>
+                      {blackPct >= 18 ? `${blackPct}%` : ''}
+                    </span>
+                  )}
+                </span>
+              </div>
+            );
+          })}
+        </div>
       ) : (
         <div className="analysis-message">No games found for this position.</div>
       )}
-      <div className="analysis-caption">
-        {explorer.totalGames.toLocaleString()} games ({ratingSummary}) · rated Lichess games
+      <div className="analysis-caption explorer-caption">
+        <span>
+          {explorer.totalGames.toLocaleString()} games ({ratingSummary}) · Lichess
+        </span>
+        {(remaining > 0 || canShowLess) && (
+          <span className="explorer-more-actions">
+            {remaining > 0 && (
+              <button
+                type="button"
+                className="explorer-more-btn"
+                onClick={() =>
+                  setVisibleState({
+                    fen,
+                    count: Math.min(explorer.moves.length, visibleCount + 3),
+                  })
+                }
+              >
+                Show more (+{Math.min(3, remaining)})
+              </button>
+            )}
+            {canShowLess && (
+              <button
+                type="button"
+                className="explorer-more-btn"
+                onClick={() => setVisibleState({ fen, count: SHOWN_LINES })}
+              >
+                Less
+              </button>
+            )}
+          </span>
+        )}
       </div>
     </>
   );

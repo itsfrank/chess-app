@@ -52,6 +52,8 @@ export type PreviewArrow = {
   piece?: PieceSymbol;
   /** 1-based step number when displaying a multi-move sequence. */
   step?: number;
+  /** True for connecting lead-in moves prepended from the parent anchor position on hover. */
+  setup?: boolean;
 };
 
 export type PreviewHighlight = {
@@ -86,6 +88,10 @@ export type ProseMention = {
   arrows: PreviewArrow[];
   /** Square highlights to render on the board while hovered/tapped (for square mentions). */
   highlights?: PreviewHighlight[];
+  /** Exact origin FEN where `arrows` apply (for live off-board hover preview). */
+  fen?: string;
+  /** Connecting SAN moves from `context.baseFen` to `fen` when resolved via rolling context. */
+  prefixMoves?: string[];
   /** True when clicking explores this two-player line on the board. */
   clickable: boolean;
   /** Exploration target for clickable two-player lines. */
@@ -104,6 +110,8 @@ export type ProseContextLine = {
 export type ProsePositionContext = {
   baseFen: string;
   basePly: number;
+  /** Optional reply-level root FEN when a section overrides `baseFen` via a `<!-- pos: ... -->` directive. */
+  rootBaseFen?: string;
   startFen?: string;
   moves?: readonly string[];
   lines?: readonly ProseContextLine[];
@@ -140,6 +148,59 @@ type RawToken = {
 const TOKEN_SOURCE = String.raw`(?:(?<![A-Za-z0-9_])(?:(\d+)\s*(\.{3}|…|\.)\s*|(\.{3}|…)\s*)?)((?:O-O-O|O-O|0-0-0|0-0|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?)(?:[!?]{1,2})?(?![A-Za-z0-9_])`;
 
 const BARE_SQUARE = /^[a-h][1-8]$/;
+const PIECE_MOVE_HINT = /[KQRBN][a-h]?[1-8]?x?[a-h][1-8]/;
+
+/** Strips check/mate/eval marks so `Qxa1`, `Qxa1+`, and `Qxa1!` share a lookup key. */
+function stripSanMarks(san: string): string {
+  return san.replace(/[+#!?]+$/, '');
+}
+
+/** Reply-wide index of legally resolved move arrows, keyed by mark-stripped SAN. */
+export type KnownReplyArrows = Map<string, { white?: PreviewArrow; black?: PreviewArrow }>;
+
+/** True when `text` contains an explicit piece-move token worth retrying once reply arrows are known. */
+export function hasPieceMoveToken(text: string): boolean {
+  return PIECE_MOVE_HINT.test(text);
+}
+
+/** Records legally resolved arrows from `mentions` for fallback resolution of hypothetical/blocked mentions. */
+export function recordKnownArrows(
+  known: KnownReplyArrows,
+  mentions: readonly ProseMention[],
+): void {
+  for (const mention of mentions) {
+    for (const arrow of mention.arrows) {
+      const key = stripSanMarks(arrow.san);
+      const entry = known.get(key) ?? {};
+      if (!entry[arrow.side]) {
+        entry[arrow.side] = {
+          from: arrow.from,
+          to: arrow.to,
+          color: arrow.color,
+          side: arrow.side,
+          san: arrow.san,
+          ...(arrow.piece ? { piece: arrow.piece } : {}),
+        };
+      }
+      known.set(key, entry);
+    }
+  }
+}
+
+function lookupKnownArrow(
+  known: KnownReplyArrows | undefined,
+  san: string,
+  sideHint: 'w' | 'b' | null,
+): PreviewArrow | null {
+  if (!known || known.size === 0) return null;
+  const entry = known.get(stripSanMarks(san));
+  if (!entry) return null;
+  if (sideHint === 'w') return entry.white ?? null;
+  if (sideHint === 'b') return entry.black ?? null;
+  if (entry.white && !entry.black) return entry.white;
+  if (entry.black && !entry.white) return entry.black;
+  return null;
+}
 const MOVE_CUE_BEFORE =
   /\b(?:play|plays|played|playing|push|pushes|pushed|pushing|advance|advances|try|tries|tried|meet|meets|after|with|allows|allow|allowing|stops|stop|stopping|prevents|prevent|kills|kill|blunders?\s+to|loses?\s+to|answers?\s+with)\s+(?:the\s+)?(?:pawn\s+)?(?:move\s+)?(?:[a-h][1-8]\s*(?:,|\/|\bor\b|\band\b)\s*)*$/i;
 const SQUARE_NOUN_AFTER =
@@ -401,6 +462,46 @@ function replayLine(baseFen: string, moves: readonly string[]): LineReplay {
   return remember(lineReplayCache, LINE_REPLAY_LIMIT, key, { fens, sans });
 }
 
+/** Longest connecting lead-in (in plies) drawn as setup arrows before a hovered continuation. */
+export const MAX_SETUP_PLIES = 4;
+
+/**
+ * Connecting "setup" arrows for `moves` played from `fromFen`, or `null` unless every move is legal,
+ * the sequence is 1..`MAX_SETUP_PLIES` plies long, and it lands exactly on `expectedFen`. Used to draw
+ * the lead-in (e.g. `4. b3`) on a board parked at a section anchor (e.g. `3...b5`) when hovering a
+ * continuation that starts after it (e.g. `4...bxc4 5. bxc4`).
+ */
+export function previewSetupArrows(
+  fromFen: string,
+  moves: readonly string[],
+  expectedFen: string,
+): PreviewArrow[] | null {
+  if (moves.length === 0 || moves.length > MAX_SETUP_PLIES) return null;
+  const { fens, sans } = replayLine(fromFen, moves);
+  if (sans.length !== moves.length) return null;
+  const target = normalizeFen(expectedFen);
+  if (target === null || fens[fens.length - 1] !== target) return null;
+  return previewMovesFromFen(fens[0]!, sans).map(arrow => ({ ...arrow, setup: true }));
+}
+
+/**
+ * Moves leading from `fromFen` to `toFen` when `toFen`'s path (`toStartFen` + `toMoves`) passes
+ * through `fromFen`, or `null` if it doesn't. Lets a silent inline `<!-- pos: ... -->` hint stay
+ * attached to its enclosing section when it is just a short continuation of that section's anchor.
+ */
+export function connectingMoves(
+  fromFen: string,
+  toStartFen: string,
+  toMoves: readonly string[],
+): string[] | null {
+  const from = normalizeFen(fromFen);
+  if (from === null) return null;
+  const { fens, sans } = replayLine(toStartFen, toMoves);
+  if (sans.length !== toMoves.length) return null;
+  const idx = fens.lastIndexOf(from);
+  return idx < 0 ? null : sans.slice(idx);
+}
+
 /** Builds deduplicated static position snapshots from the anchor position, mainline plies, and sidebar lines. */
 export function buildPositionSnapshots(context: ProsePositionContext): PositionSnapshot[] {
   const byFen = new Map<string, PositionSnapshot>();
@@ -533,19 +634,28 @@ function orderCandidatesForToken(
       s.moveNumber === token.moveNumber && (!expectedTurn || s.turn === expectedTurn);
 
     for (const s of recentSnapshots) if (matchesMove(s)) push(s);
+    // If this bullet/paragraph already established a specific line (e.g. a Benko quiz line),
+    // prefer matching move numbers from that line before falling back to an unrelated anchor.
+    if (activeLineIds.size > 0) {
+      for (const s of allSnapshots) {
+        if (s.priority === 3 && s.lineId && activeLineIds.has(s.lineId) && matchesMove(s)) push(s);
+      }
+    }
     for (const s of allSnapshots) if (s.priority === 1 && matchesMove(s)) push(s);
     for (const s of allSnapshots) if (s.priority === 2 && matchesMove(s)) push(s);
-    // Prefer sidebar lines already referenced in the current paragraph/bullet first.
-    for (const s of allSnapshots)
-      if (s.priority === 3 && s.lineId && activeLineIds.has(s.lineId) && matchesMove(s)) push(s);
     for (const s of allSnapshots) if (s.priority === 3 && matchesMove(s)) push(s);
   }
 
-  // 2. Current anchor baseFen, then rolling paragraph contexts, then active sidebar line positions.
-  for (const s of allSnapshots) if (s.priority === 1) push(s);
-  for (const s of recentSnapshots) push(s);
-  for (const s of allSnapshots) {
-    if (s.priority === 3 && s.lineId && activeLineIds.has(s.lineId)) push(s);
+  // 2. Rolling paragraph contexts & active line positions, then anchor baseFen, then remaining snapshots.
+  if (activeLineIds.size > 0) {
+    for (const s of recentSnapshots) push(s);
+    for (const s of allSnapshots) {
+      if (s.priority === 3 && s.lineId && activeLineIds.has(s.lineId)) push(s);
+    }
+    for (const s of allSnapshots) if (s.priority === 1) push(s);
+  } else {
+    for (const s of allSnapshots) if (s.priority === 1) push(s);
+    for (const s of recentSnapshots) push(s);
   }
   for (const s of allSnapshots) push(s);
 
@@ -813,6 +923,7 @@ export function parseProseMentions(
   recentSnapshots: PositionSnapshot[] = [],
   precomputedSnapshots?: readonly PositionSnapshot[],
   surrounding?: { before?: string; after?: string },
+  knownArrows?: KnownReplyArrows,
 ): ProseMention[] {
   const tokens = tokenizeMoves(text, surrounding?.before ?? '', surrounding?.after ?? '');
   if (tokens.length === 0) return [];
@@ -829,6 +940,11 @@ export function parseProseMentions(
   };
 
   const mentions: ProseMention[] = [];
+  const prefixFromContext = (snap: PositionSnapshot) =>
+    snap.baseFen === context.baseFen && snap.prefixMoves.length > 0
+      ? { prefixMoves: [...snap.prefixMoves] }
+      : {};
+
   let index = 0;
 
   while (index < tokens.length) {
@@ -879,6 +995,8 @@ export function parseProseMentions(
                 end: slice[slice.length - 1]!.end,
                 moves: plan.moves,
                 arrows: plan.arrows,
+                fen: snap.fen,
+                ...prefixFromContext(snap),
                 clickable: false,
                 label: makeLabel(sliceRaw),
               });
@@ -901,6 +1019,8 @@ export function parseProseMentions(
                   end: slice[slice.length - 1]!.end,
                   moves: alt.moves,
                   arrows: alt.arrows,
+                  fen: snap.fen,
+                  ...prefixFromContext(snap),
                   clickable: true,
                   explore,
                   label: makeLabel(sliceRaw),
@@ -926,6 +1046,8 @@ export function parseProseMentions(
                 end: slice[slice.length - 1]!.end,
                 moves: alt.moves,
                 arrows: alt.arrows,
+                fen: snap.fen,
+                ...prefixFromContext(snap),
                 clickable: true,
                 explore,
                 label: makeLabel(sliceRaw),
@@ -949,6 +1071,8 @@ export function parseProseMentions(
                 end: slice[slice.length - 1]!.end,
                 moves: plan.moves,
                 arrows: plan.arrows,
+                fen: snap.fen,
+                ...prefixFromContext(snap),
                 clickable: false,
                 label: makeLabel(sliceRaw),
               });
@@ -969,6 +1093,7 @@ export function parseProseMentions(
               end: slice[slice.length - 1]!.end,
               moves: flippedAlt.moves,
               arrows: flippedAlt.arrows,
+              fen: allSnapshots[0]!.fen,
               clickable: false,
               label: makeLabel(sliceRaw),
             });
@@ -1029,6 +1154,11 @@ export function parseProseMentions(
 
       if (resolved) {
         const { snap, hit } = resolved;
+        const replyAnchorFen = context.rootBaseFen ?? context.baseFen;
+        const singleExplore =
+          hit.legalOnTurn && snap.fen !== replyAnchorFen
+            ? buildExploreTarget(snap, [hit.san], lines)
+            : undefined;
         mentions.push({
           kind: 'move',
           raw: firstToken.raw,
@@ -1045,12 +1175,32 @@ export function parseProseMentions(
               piece: hit.piece,
             },
           ],
-          clickable: false,
+          fen: snap.fen,
+          ...prefixFromContext(snap),
+          clickable: !!singleExplore,
+          ...(singleExplore ? { explore: singleExplore } : {}),
           label: firstToken.raw.trim(),
         });
         if (hit.legalOnTurn) {
           const lineMatch = matchingSidebarLineId(snap, [hit.san], lines);
           pushRecent(advanceSnapshot(snap, [hit.san], hit.nextFen, lineMatch?.lineId));
+        }
+      } else if (!firstToken.isBareCoord) {
+        // Fallback for blocked/hypothetical piece mentions (e.g. "blocking Qxa1") that were
+        // legally resolved elsewhere in the same reply (e.g. "9. Nxd5 Bxa1 10. Qxa1!").
+        const knownArrow = lookupKnownArrow(knownArrows, firstToken.san, firstToken.sideHint);
+        if (knownArrow) {
+          mentions.push({
+            kind: 'move',
+            raw: firstToken.raw,
+            start: firstToken.start,
+            end: firstToken.end,
+            moves: [knownArrow.san],
+            arrows: [knownArrow],
+            fen: context.baseFen,
+            clickable: false,
+            label: firstToken.raw.trim(),
+          });
         }
       } else if (firstToken.isBareCoord) {
         // Bare coordinate not legal as a pawn push right now (e.g. "b2", "f1", "a6") -> square highlight.

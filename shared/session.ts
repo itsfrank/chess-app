@@ -114,6 +114,10 @@ export type SessionQuizStep = {
   /** Exact FEN at this step before the user plays. */
   fen: string;
   answers: SessionQuizOption[];
+  /** Optional progressive hints scoped strictly to this step. */
+  hints?: string[];
+  /** Number of hints revealed for this step (`0..hints.length`). */
+  hintsRevealed?: number;
 };
 
 export type SessionQuizAttempt = {
@@ -132,6 +136,9 @@ export type SessionQuiz = {
   baseFen: string;
   /** Short human-readable label for `baseFen`. */
   baseLabel: string;
+  /** Optional starting FEN + lead-in SAN moves reaching `baseFen` so Left-arrow can step before step 0. */
+  leadStartFen?: string;
+  leadMoves?: string[];
   /** Side the user is solving for. */
   side: PlayerColor;
   steps: SessionQuizStep[];
@@ -147,6 +154,20 @@ export type SessionQuiz = {
   hintsRevealed: number;
   attempts: SessionQuizAttempt[];
   solutionNote?: string;
+};
+
+export type SessionContextLine = {
+  id: string;
+  baseFen: string;
+  basePly: number;
+  moves: string[];
+};
+
+export type SessionContextLineInput = {
+  id?: string;
+  moves: string[];
+  /** Starting FEN for `moves`; defaults to the standard start position. */
+  startFen?: string;
 };
 
 export type SessionQuizInput = {
@@ -168,6 +189,10 @@ export type SessionQuizInput = {
       feedback?: string;
       reply?: string;
     }>;
+    /** Optional single hint shorthand for this step. */
+    hint?: string;
+    /** Optional progressive hints scoped strictly to this step. */
+    hints?: string[];
   }>;
   hints?: string[];
   solutionNote?: string;
@@ -175,6 +200,18 @@ export type SessionQuizInput = {
   fogOfWar?: boolean;
   /** Optional explicit FEN to anchor the quiz (defaults to resulting `shownFen`). */
   fen?: string;
+  /** Optional starting FEN for `moves` lead-in (defaults to standard start when `moves` is provided). */
+  startFen?: string;
+  /** Optional lead-in SAN moves reaching the quiz position (enables stepping back with Left arrow). */
+  moves?: string[];
+};
+
+export type SessionQuizSet = {
+  id: string;
+  title?: string;
+  /** 0-based index of the currently focused quiz inside `items`. */
+  current: number;
+  items: SessionQuiz[];
 };
 
 export type SessionQuizActionRequest =
@@ -189,6 +226,8 @@ export type SessionQuizActionRequest =
   | { expectedVersion: number; action: 'hint' }
   | { expectedVersion: number; action: 'reveal' }
   | { expectedVersion: number; action: 'reset' }
+  | { expectedVersion: number; action: 'next' }
+  | { expectedVersion: number; action: 'select'; index: number }
   | { expectedVersion: number; action: 'dismiss' };
 
 export type SessionMessageDeliveryStatus = 'queued' | 'sending' | 'delivered' | 'failed';
@@ -228,6 +267,8 @@ export type SessionNoteEntry = {
   markdown: string;
   stage: NotesStage;
   position: SessionPositionRef;
+  /** Optional ID of the user message this entry replies to. */
+  replyToMessageId?: string;
 };
 
 export type SessionMessageContext = {
@@ -327,10 +368,11 @@ export type SessionEvent =
       actor: SessionActor;
       type: 'quiz';
       quizId: string;
-      action: 'attempt' | 'hint' | 'reveal' | 'reset' | 'dismiss';
+      action: 'attempt' | 'hint' | 'reveal' | 'reset' | 'next' | 'select' | 'dismiss';
       san?: string;
       verdict?: SessionQuizVerdict | 'unexpected';
       status?: 'active' | 'solved' | 'revealed' | 'dismissed';
+      index?: number;
     };
 
 export type SessionSummary = {
@@ -388,8 +430,14 @@ export type SessionState = {
   notesFen: string | null;
   /** Structured per-reply coaching entries, each anchored to its own base position (oldest first). */
   noteEntries: SessionNoteEntry[];
-  /** Active or recently solved/revealed Fog-of-War quiz challenge, if any. */
+  /** Active or recently solved/revealed Fog-of-War quiz challenge (current item of `quizSet`), if any. */
   quiz: SessionQuiz | null;
+  /** Full multi-quiz deck when one or more quizzes are queued in this session. */
+  quizSet: SessionQuizSet | null;
+  /** Recent quiz lines retained after dismiss so debrief prose moves still resolve and jump cleanly. */
+  quizContextLines?: SessionContextLine[];
+  /** Hidden parser-context lines supplied via `POST /state` without cluttering the sidebar `Lines` list. */
+  contextLines?: SessionContextLine[];
   /** Ephemeral live status while an external agent is actively analyzing (auto-expires if not cleared). */
   agentStatus: AgentStatus | null;
   /** Recent user→agent messages sent from the UI (chronological, oldest first). */
@@ -429,8 +477,14 @@ export type SessionStatePatch = {
   notesPly?: number | null;
   /** Explicit target FEN for `notes` / `appendNotes` (e.g. a sidebar or prose variation position). */
   notesFen?: string | null;
+  /** Anchors `notes` / `appendNotes` to a specific user message's immutable board snapshot. */
+  replyToMessageId?: string | null;
   /** Starts or replaces an interactive Fog-of-War quiz challenge, or pass `null` to clear. */
   quiz?: SessionQuizInput | null;
+  /** Starts or replaces a multi-quiz Fog-of-War drill (up to 20 quizzes), or pass `null` to clear. */
+  quizzes?: SessionQuizInput[] | null;
+  /** Optional title for a multi-quiz drill sent via `quizzes`. */
+  quizTitle?: string;
   /** Live agent progress indicator: string shorthand, `{ state, message? }`, or `null` to clear. */
   agentStatus?: AgentStatusInput;
   arrows?: SessionArrowInput[];
@@ -440,6 +494,8 @@ export type SessionStatePatch = {
   /** 'mine' (default) updates only the caller's annotation bucket; 'all' clears both buckets first. */
   annotationScope?: 'mine' | 'all';
   lines?: SessionLineInput[];
+  /** Hidden parser-context lines (not shown in sidebar `Lines`), or `null` to clear. */
+  contextLines?: SessionContextLineInput[] | null;
   activeLine?: { id: string; step?: number } | null;
 };
 

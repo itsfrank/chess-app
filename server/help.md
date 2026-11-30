@@ -67,6 +67,8 @@ Key fields:
 - `annotations`: `{ agent: { fen, arrows, highlights }, user: { fen, arrows, highlights } }`
 - `lines`: clickable sidebar variations `{ id, label, note?, color, from, baseFen, basePly, moves }`
 - `activeLine`: `{ id, step } | null`
+- `quiz`: active quiz item (`{ id, baseFen, baseLabel, leadStartFen?, leadMoves?, side, prompt, fogOfWar, hints, hintsRevealed, steps, step, playedMoves, solutionMoves, attempts, status } | null`)
+- `quizSet`: multi-quiz deck (`{ id, title?, current, items: SessionQuiz[] } | null`)
 - `anchor`, `userMoves` (mainline moves played by the user past `anchor`)
 
 ```bash
@@ -90,18 +92,29 @@ Fields:
   - **Square mention** (`d3`, `c4`, `b2`, `f1`): hover highlights that square on the board.
   - **Two-player variation** (`7. dxe5 dxe5 8. Qxd8 Rxd8 9. Bg5 Re8`): hover shows all arrows colored per player (blue for White, orange for Black) with step numbers; **clicking explores the line interactively on the board**.
   - **Same-side multi-move plan / threat** ("if one side got multiple moves in a row"): write with `→` / `->` or comma-separated same-side moves, e.g. `Bc4 → Qh5 → Qxf7#` or `...Re8 → ...c6 → ...Nc5` (`...Re8, ...c6, ...Nc5`) — hover shows all arrows in that player's color with step numbers.
+  - **Multi-anchor notes** (for multi-opening debriefs or comparing several positions in one reply): embed Markdown comment directives to switch the position that moves are resolved against. The board never moves on hover; the user parks it on a section by clicking its position tag (or any move in it), then hovers moves/lines there to see arrows on that static board.
+    - `<!-- pos: 1. d4 Nf6 2. c4 c5 3. d5 b5 4. cxb5 a6 -->` — position after those moves (relative continuations like `<!-- pos: 5. f3 axb5 6. e4 -->` chain from the current section; optional custom label via `| Label`, e.g. `<!-- pos: 1. d4 Nf6 2. c4 c5 3. d5 b5 | Move-4 Split -->`).
+    - `<!-- fen: <FEN> -->` — position from a FEN (optional `| Label`).
+    - `<!-- pos: reset -->` — ends the current section and returns to the reply's own position.
+    - **Rendering rules — placement decides what the user sees:**
+      - **On its own line at the top level → a section band.** Everything after it is grouped into a softly tinted band with a position tag in its corner (green when that position is on the board). Write sections as **directive → heading → content**: the heading right after (or right before) the directive becomes the band's first line, and moves in the heading resolve against the section's position. A band ends at the next own-line directive, the next heading of the same or higher level (any heading if the band has no heading), an own-line `<!-- pos: reset -->`, or the end of the reply; after it ends, moves resolve against the reply's own position again. Use 2–3 sections per reply and never stack directives.
+      - **Inline (inside a bullet or sentence, or anywhere inside a list) → a hint for that bullet only.** It never leaks to sibling bullets. If it is a short continuation (≤ 4 plies) of the section's position, it is silent: the bullet stays in the section, and hovering a line draws the connecting move(s) first as faint dashed lead-in arrows (e.g. parked on `3...b5`, hovering `4...bxc4 5. bxc4` after a `<!-- pos: 4. b3 -->` hint draws `4. b3`, then the line). If it jumps further, that bullet gets its own tinted band and corner tag.
+    - **Prefer plain prose over hints for one-move branches.** Under a section at `3...b5`, a bullet like `Pawn defends c4 (4. b3): snap 4...bxc4 5. bxc4 d6` already chains from `4. b3`, with the same lead-in arrow. When every bullet is a different opening, prefer one heading + own-line directive per position over a hint on each bullet.
 - `appendNotes`: string (mutually exclusive with `notes`). Appends a new Markdown section to existing `notes` so you can add verified engine findings without wiping out a preliminary take the user is reading.
 - `notesStage`: `"preliminary" | "final"` (defaults to `"preliminary"` while `agentStatus` is working, and `"final"` once cleared).
-- `notesPly`: integer `0..moves.length` or `null`. Records which mainline ply your `notes` / `appendNotes` reply targets **without yanking the user's board** (each reply gets its own clickable position pill in the conversation timeline).
-- `notesFen`: optional explicit FEN for `notes` / `appendNotes` when commenting on a variation or non-mainline position.
+- `replyToMessageId`: string (from `message.id` in the webhook payload or `state.messages`) or `null`. **Preferred when replying to a user message:** anchors `notes` / `appendNotes` to that exact message's immutable board snapshot (`shownFen`, label, variation) without moving the user's board — completely immune to mainline branching or browsing while you calculate.
+- `notesFen`: optional explicit FEN for `notes` / `appendNotes` when commenting on a specific position or variation without moving the user's board. Prefer `replyToMessageId` or `notesFen` over `notesPly`.
+- `notesPly`: integer `0..moves.length` or `null`. Records which mainline ply your `notes` / `appendNotes` reply targets **without yanking the user's board**. Prefer `replyToMessageId` or `notesFen` when answering async messages, since mainline `ply` indices can drift if the user branches the mainline while waiting.
 - `agentStatus`: string shorthand (e.g. `"Checking 10. Bxe7 with Stockfish…"`), `{ state: "working" | "idle", message? }`, or `null` to clear. Shows a live pulsing status banner in the UI while you dig deeper (auto-expires after 90s; also auto-clears when you post final `notes`, `appendNotes`, or `lines`).
 - `arrows`: array of `{ san, color?, label? }` or `{ from, to, color?, label? }` (colors: `blue`, `purple`, `green`, `orange`, `red`, `yellow`, `cyan`, `pink`, `lime`, `teal`, `indigo`, `ivory`, or `#hex`)
 - `highlights`: array of `{ square, color?, label? }`
 - `arrowsFen`: optional FEN for the annotations (defaults to resulting `shownFen`)
 - `annotationScope`: `"mine"` (default — replaces only `annotations.agent`, preserving `annotations.user`) or `"all"` (replaces agent marks and clears user marks)
 - `lines`: array of `{ id?, label, note?, color?, from?: "current" | "start", moves: string[] }`
+- `contextLines`: optional array (up to 30) of `{ id?, moves: string[], startFen? }` or `null` to clear. Registers hidden parser-context lines so prose moves across multiple openings resolve and jump cleanly without cluttering the sidebar `Lines` list.
 - `activeLine`: `{ id, step? } | null`
-- `quiz`: `{ prompt, solution?: string[], alternatives?: [{ san, verdict?: "correct"|"good"|"wrong", feedback?, reply? }], steps?: [{ answers: [...] }], hints?: string[], solutionNote?: string, fogOfWar?: boolean, fen?: string } | null`. Starts an interactive Fog-of-War quiz challenge (hides eval bar, move badges, eval chart, and engine/explorer while active). Pass `solution` as alternating moves `[userMove1, oppReply1, userMove2, ...]` or pass explicit `steps`; pass `null` to clear.
+- `quiz`: `{ prompt, solution?: string[], alternatives?: [{ san, verdict?: "correct"|"good"|"wrong", feedback?, reply? }], steps?: [{ answers: [...], hint?: string, hints?: string[] }], hints?: string[], solutionNote?: string, fogOfWar?: boolean, fen?: string, moves?: string[], startFen?: string } | null`. Starts an interactive Fog-of-War quiz challenge (hides eval bar, move badges, eval chart, and engine/explorer while active). Pass `solution` as alternating moves `[userMove1, oppReply1, userMove2, ...]` or pass explicit `steps`: `"correct"` accepts & advances/solves (add multiple `"correct"` answers if two moves are equally accepted); `"good"` keeps the piece on the board with positive feedback and a **Try another move** prompt without solving (ideal for playable second-best moves); `"wrong"` snaps back with tailored feedback. Prefer per-step `steps[i].hint` / `steps[i].hints` so hints stay scoped to the active move without spoiling future steps (top-level `hints` with `<= steps.length` items auto-maps 1-to-1 to steps). Provide `moves` (optional `startFen`) instead of `fen` to attach lead-in history so the user sees the opponent's last move and can step backward with `←`. Pass `null` to clear.
+- `quizzes`: array of 1–20 quiz objects (same schema as `quiz`) or `null` to clear; pair with optional `quizTitle` (e.g. `"Benko Declined drill"`). **Prefer `quizzes` over pushing one quiz at a time** when preparing a multi-puzzle drill: the user moves through the deck locally with **Next quiz →**, can ask mid-drill questions without losing the remaining queue (just omit `quiz`/`quizzes` when replying), and clicks **Send results** once the set is finished to wake you with one batched summary. Mutually exclusive with `quiz`.
 
 ```bash
 curl -sS -X POST "$CHESS_BASE/api/sessions/$SESSION_ID/state" \
@@ -126,7 +139,7 @@ curl -sS -X POST "$CHESS_BASE/api/sessions/$SESSION_ID/state" \
 Do **not** leave the user staring at a silent board for 30+ seconds while you run Stockfish scripts or full-game sweeps:
 
 1. **Publish a quick preliminary take first (within a few seconds):** right after reading the session, call `POST /api/sessions/$SESSION_ID/state` with `agentStatus` (e.g. `"Checking critical moments with Stockfish…"`), `notesStage: "preliminary"`, and a short first-pass read (candidate moves, plans to hover, or a question for the user to think about while you calculate).
-2. **Follow up with verified analysis:** once Stockfish / Lichess checks complete, call `POST /state` with `appendNotes` (to add your verified breakdown below the quick take) or `notes` (if revising), add clickable `lines`, and omit/clear `agentStatus` (`null`). Pass `notesPly` instead of `ply` when refining notes so you don't yank the board if the user browsed to another move while waiting.
+2. **Follow up with verified analysis:** once Stockfish / Lichess checks complete, call `POST /state` with `appendNotes` (to add your verified breakdown below the quick take) or `notes` (if revising), add clickable `lines`, and omit/clear `agentStatus` (`null`). Pass `replyToMessageId` (when answering a user message) or `notesFen` instead of `ply`/`notesPly` so you don't yank the board or drift if the user explored another branch while waiting.
 
 ### `POST /api/sessions/:id/move`
 
@@ -175,7 +188,7 @@ curl -sS -m 55 -H "Authorization: Bearer $CHESS_API_KEY" \
 Records a message (normally sent by the user from the board composer) along with a snapshot of the live board context (`shownFen`, `ply`, `positionLabel`, `activeLine`, `userMoves`, `userArrows`, `userHighlights`). Emits a `message` event and, when a session webhook is registered, asynchronously dispatches a signed webhook POST.
 
 - `expectedVersion` (**required**)
-- `text`: non-empty string (max 2000 chars)
+- `text`: non-empty string (max 10000 chars)
 - `citations` (optional): up to 5 quoted text excerpts highlighted by the user from the sidebar notes (each max 500 chars), included on `SessionMessage.citations` and in the outbound webhook payload under `message.citations`
 
 ### `POST /api/sessions/:id/quiz`
@@ -185,8 +198,12 @@ Grades a user's move attempt or manages the active Fog-of-War quiz (`expectedVer
 - `{ "expectedVersion": N, "action": "attempt", "san": "Nxe4" }` (or `from`/`to`/`promotion`)
 - `{ "expectedVersion": N, "action": "hint" }` — reveals the next progressive hint
 - `{ "expectedVersion": N, "action": "reveal" }` — reveals the solution and lifts Fog of War
-- `{ "expectedVersion": N, "action": "reset" }` — resets the quiz to step 0
-- `{ "expectedVersion": N, "action": "dismiss" }` — clears the quiz and returns to normal study
+- `{ "expectedVersion": N, "action": "reset" }` — resets the current quiz to step 0
+- `{ "expectedVersion": N, "action": "next" }` — advances to the next active quiz in a multi-quiz set
+- `{ "expectedVersion": N, "action": "select", "index": 0 }` — switches to a specific 0-based quiz in the set
+- `{ "expectedVersion": N, "action": "dismiss" }` — clears the quiz / quiz set and returns to normal study
+
+> Note: `POST /api/sessions/:id/quiz` emits `type: "quiz"` on `/events` (for polling agents), but **does not trigger outbound webhooks**. Outbound webhooks fire **only** on `user.message` (e.g. when the user clicks **Send results**, clicks **Ask coach**, or sends a message from the board composer).
 
 ### `GET /api/opponent/status` & `POST /api/opponent/move`
 
@@ -218,7 +235,7 @@ curl -sS -X PUT "$CHESS_BASE/api/sessions/$SESSION_ID/webhook" \
 
 #### Outbound Webhook Delivery Format
 
-Every user message sends an HTTP `POST` with:
+Outbound webhooks fire **only** on `user.message` (never on board moves or `quiz` actions — use `quizzes: [...]` for multi-puzzle drills so the user finishes the set and wakes you via **Send results**, or messages you mid-drill). Every user message sends an HTTP `POST` with:
 
 - `X-Chess-Event: user.message`
 - `X-Chess-Delivery: <unique-hex-id>` (suitable for replay deduplication)

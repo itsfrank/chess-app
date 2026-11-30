@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { Analysis, Evaluation, ExplorerResult, UserSettings } from '../../shared/protocol';
-import { browserStockfish, cachedEvaluation } from '../engine';
+import {
+  browserStockfish,
+  cachedEvaluation,
+  DEFAULT_ENGINE_LINES,
+  MAX_ENGINE_LINES,
+} from '../engine';
 import { fetchLichessExplorer, LichessError } from '../lichess';
 
 export type PositionResult<T> = {
@@ -29,6 +34,11 @@ export function useAnalysis(fen: string, settings: UserSettings, resetKey = '') 
   );
   const [engine, setEngine] = useState<PositionResult<Analysis>>({ fen: '', resetKey: '' });
   const [explorer, setExplorer] = useState<PositionResult<ExplorerResult>>({ fen: '' });
+  const [engineLinesState, setEngineLinesState] = useState<{ fen: string; count: number }>({
+    fen: '',
+    count: DEFAULT_ENGINE_LINES,
+  });
+  const engineLines = engineLinesState.fen === fen ? engineLinesState.count : DEFAULT_ENGINE_LINES;
 
   useEffect(() => {
     const onVisibility = () => setVisible(document.visibilityState === 'visible');
@@ -50,13 +60,15 @@ export function useAnalysis(fen: string, settings: UserSettings, resetKey = '') 
           {
             targetDepth: settings.engineDepth,
             movetimeMs,
+            multiPv: engineLines,
             onUpdate: analysis => {
               if (!controller.signal.aborted) {
                 setEngine({
                   fen,
                   resetKey,
                   data: analysis,
-                  running: analysis.depth < settings.engineDepth,
+                  running:
+                    analysis.depth < settings.engineDepth || analysis.moves.length < engineLines,
                 });
               }
             },
@@ -90,7 +102,7 @@ export function useAnalysis(fen: string, settings: UserSettings, resetKey = '') 
       clearTimeout(timer);
       controller.abort();
     };
-  }, [fen, resetKey, settings.engineEnabled, settings.engineDepth, visible, attempt]);
+  }, [fen, resetKey, settings.engineEnabled, settings.engineDepth, engineLines, visible, attempt]);
 
   // Browser-direct Lichess Opening Explorer (only queried while Explorer tab is active)
   const ratingsKey = settings.explorerRatings.join(',');
@@ -145,7 +157,10 @@ export function useAnalysis(fen: string, settings: UserSettings, resetKey = '') 
       : {
           fen,
           data: cachedEngine,
-          running: !cachedEngine || cachedEngine.depth < settings.engineDepth,
+          running:
+            !cachedEngine ||
+            cachedEngine.depth < settings.engineDepth ||
+            cachedEngine.moves.length < engineLines,
         };
   const currentExplorer: PositionResult<ExplorerResult> =
     explorer.resetKey === explorerKey ? explorer : { fen };
@@ -161,6 +176,10 @@ export function useAnalysis(fen: string, settings: UserSettings, resetKey = '') 
 
   return {
     engine: currentEngine,
+    engineLines,
+    showMoreEngineLines: () =>
+      setEngineLinesState({ fen, count: Math.min(MAX_ENGINE_LINES, engineLines + 3) }),
+    resetEngineLines: () => setEngineLinesState({ fen, count: DEFAULT_ENGINE_LINES }),
     barEvaluation,
     explorer: currentExplorer,
     tab,

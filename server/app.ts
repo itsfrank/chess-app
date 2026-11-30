@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { OPPONENT_ELOS, type MeInfo, type OpponentStatus } from '../shared/protocol.ts';
 import type { SessionActor, SessionState } from '../shared/session.ts';
 import { resolveAuthUser, type AuthOptions, type AuthUser } from './auth.ts';
-import { STREAM_KEEPALIVE_MS, STREAM_MAX_LIFETIME_MS } from './config.ts';
+import { IS_PRODUCTION, STREAM_KEEPALIVE_MS, STREAM_MAX_LIFETIME_MS } from './config.ts';
 import { HttpError, readJson, sendHttpError, sendJson } from './http.ts';
 import { MaiaOpponent } from './opponent.ts';
 import { isAllowedOrigin } from './origin.ts';
@@ -12,7 +12,8 @@ import { parseActorFilter, parseEventTypes, parseWaitParam, SessionManager } fro
 import { UserSettingsStore } from './settings.ts';
 import { serveStatic } from './static.ts';
 
-const HELP_MD = readFileSync(fileURLToPath(new URL('./help.md', import.meta.url)), 'utf8');
+const HELP_MD_PATH = fileURLToPath(new URL('./help.md', import.meta.url));
+const HELP_MD = readFileSync(HELP_MD_PATH, 'utf8');
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 export type AppOptions = {
@@ -253,12 +254,13 @@ export function createApp(options: AppOptions = {}): Server {
     }
 
     if (method === 'GET' && pathname === '/api/help') {
+      const helpMarkdown = IS_PRODUCTION ? HELP_MD : readFileSync(HELP_MD_PATH, 'utf8');
       res
         .writeHead(200, {
           'Content-Type': 'text/markdown; charset=utf-8',
           'Cache-Control': 'no-cache',
         })
-        .end(HELP_MD);
+        .end(helpMarkdown);
       return;
     }
 

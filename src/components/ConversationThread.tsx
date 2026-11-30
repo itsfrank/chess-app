@@ -12,7 +12,7 @@ import type {
 import { useInitialIds } from '../hooks/useInitialIds';
 import type { ProseContextLine, ProseExploreTarget, ProsePositionContext } from '../proseMoves';
 import { Icon } from './Icon';
-import { NotesMarkdown, type MentionPreview } from './NotesMarkdown';
+import { NotesMarkdown, type MentionPreview, type SectionAnchorTarget } from './NotesMarkdown';
 
 function summarizeMarks(
   arrows: readonly SessionArrow[],
@@ -193,6 +193,7 @@ export const ConversationThread = memo(function ConversationThread({
             deferInitialParse={initialEntryIds.has(item.id)}
             agentName={agentName}
             isOnBoard={shownFen === item.entry.position.fen}
+            shownFen={shownFen}
             agentWorking={agentWorking}
             startFen={startFen}
             moves={moves}
@@ -217,6 +218,21 @@ export const ConversationThread = memo(function ConversationThread({
   );
 });
 
+function parseQuizResultSummary(text: string): { label: string; score: string } | null {
+  const firstLine = text.split('\n', 1)[0]?.trim() ?? '';
+  const setMatch = /^Finished quiz set(?:\s+"([^"]+)")?\s+\(([^)]+)\):?$/.exec(firstLine);
+  if (setMatch) {
+    const label = setMatch[1] || 'Quiz set results';
+    const score = setMatch[2]!.replace(/^all\s+/i, '').replace(/,\s*/g, ' · ');
+    return { label, score };
+  }
+  const singleMatch = /^Finished quiz:\s+(Solved|Revealed)\s+\(([^)]+)\)/.exec(firstLine);
+  if (singleMatch) {
+    return { label: 'Quiz result', score: `${singleMatch[1]} · ${singleMatch[2]}` };
+  }
+  return null;
+}
+
 const UserTurn = memo(function UserTurn({
   message,
   isPendingReply,
@@ -235,10 +251,12 @@ const UserTurn = memo(function UserTurn({
   onRetry: (messageId: string) => Promise<void>;
 }) {
   const [retrying, setRetrying] = useState(false);
+  const [showQuizDetails, setShowQuizDetails] = useState(false);
   const marks = summarizeMarks(message.context.userArrows, message.context.userHighlights);
   const status = deliveryLabel(message.delivery, agentWorking);
   const showDelivery = isPendingReply || message.delivery.status === 'failed';
   const posRef = useMemo(() => positionRefFromMessage(message), [message]);
+  const quizSummary = useMemo(() => parseQuizResultSummary(message.text), [message.text]);
 
   const handleRetry = async () => {
     setRetrying(true);
@@ -288,7 +306,34 @@ const UserTurn = memo(function UserTurn({
         </div>
       )}
 
-      <div className="user-prompt-text">{message.text}</div>
+      {quizSummary ? (
+        <div className="user-quiz-result">
+          <button
+            type="button"
+            className="user-quiz-pill"
+            aria-expanded={showQuizDetails}
+            title={showQuizDetails ? 'Hide quiz breakdown' : 'Show quiz breakdown'}
+            onClick={() => setShowQuizDetails(open => !open)}
+          >
+            <Icon name="check" size={12} />
+            <span className="user-quiz-pill-label">{quizSummary.label}</span>
+            <span className="user-quiz-pill-score">{quizSummary.score}</span>
+            <Icon
+              name="chevronDown"
+              size={12}
+              style={{
+                transform: showQuizDetails ? 'rotate(180deg)' : undefined,
+                transition: 'transform 0.14s ease',
+              }}
+            />
+          </button>
+          {showQuizDetails && (
+            <div className="user-prompt-text user-quiz-details">{message.text}</div>
+          )}
+        </div>
+      ) : (
+        <div className="user-prompt-text">{message.text}</div>
+      )}
 
       {message.delivery.status === 'failed' && (
         <div className="user-retry-row" role="status">
@@ -314,6 +359,7 @@ const AgentReplyTurn = memo(function AgentReplyTurn({
   deferInitialParse,
   agentName,
   isOnBoard,
+  shownFen,
   agentWorking,
   startFen,
   moves,
@@ -329,6 +375,7 @@ const AgentReplyTurn = memo(function AgentReplyTurn({
   deferInitialParse: boolean;
   agentName: string;
   isOnBoard: boolean;
+  shownFen: string;
   agentWorking: boolean;
   startFen?: string;
   moves: readonly string[];
@@ -353,11 +400,52 @@ const AgentReplyTurn = memo(function AgentReplyTurn({
     [entry.position.fen, entry.position.ply, startFen, moves, contextLines],
   );
 
-  const handleJumpAndPreview = useCallback(
-    (id: string, preview: MentionPreview) => {
-      onJumpAndPreview(entry.position, id, preview);
+  const positionRefFromAnchor = useCallback(
+    (anchor: SectionAnchorTarget): SessionPositionRef => {
+      if (anchor.fen === entry.position.fen) return entry.position;
+      return {
+        fen: anchor.fen,
+        ply: null,
+        label: anchor.label,
+        activeLine: null,
+        ...(anchor.startFen && anchor.moves?.length
+          ? {
+              proseLine: {
+                label: anchor.label,
+                moves: anchor.moves,
+                step: anchor.moves.length,
+                baseFen: anchor.startFen,
+                basePly: 0,
+              },
+            }
+          : {}),
+      };
     },
-    [entry.position, onJumpAndPreview],
+    [entry.position],
+  );
+
+  const handleJumpToAnchor = useCallback(
+    (anchor: SectionAnchorTarget) => {
+      onJumpToPosition(positionRefFromAnchor(anchor));
+    },
+    [onJumpToPosition, positionRefFromAnchor],
+  );
+
+  const handleJumpAndPreview = useCallback(
+    (id: string, preview: MentionPreview, target?: SectionAnchorTarget) => {
+      const targetPosition = target
+        ? positionRefFromAnchor(target)
+        : preview.fen && preview.fen !== entry.position.fen
+          ? {
+              fen: preview.fen,
+              ply: null,
+              label: preview.label || entry.position.label,
+              activeLine: null,
+            }
+          : entry.position;
+      onJumpAndPreview(targetPosition, id, preview);
+    },
+    [entry.position, onJumpAndPreview, positionRefFromAnchor],
   );
 
   const handleHoverOffBoard = useCallback((hovering: boolean) => {
@@ -410,13 +498,15 @@ const AgentReplyTurn = memo(function AgentReplyTurn({
         <NotesMarkdown
           markdown={entry.markdown}
           context={replyContext}
-          activePreviewId={isOnBoard ? activePreviewId : null}
+          activePreviewId={activePreviewId}
           isOnBoard={isOnBoard}
+          shownFen={shownFen}
           basePositionLabel={entry.position.label}
           onHoverMention={onHoverMention}
           onHoverOffBoard={handleHoverOffBoard}
           onTogglePinMention={onTogglePinMention}
           onJumpAndPreview={handleJumpAndPreview}
+          onJumpToAnchor={handleJumpToAnchor}
           onExploreLine={onExploreLine}
           deferInitialParse={deferInitialParse}
         />

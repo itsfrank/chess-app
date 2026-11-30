@@ -498,7 +498,12 @@ function ArrowOverlay(props: {
         const by = geom.y1 + (geom.y2 - geom.y1) * 0.34;
         return (
           <g key={`p-${index}`} className="preview-arrow">
-            <line {...geom} strokeWidth={13} opacity={0.94} />
+            {arrow.setup ? (
+              // Lead-in move from the parked anchor position: softer so the hovered line stands out.
+              <line {...geom} strokeWidth={10} strokeDasharray="22 14" opacity={0.5} />
+            ) : (
+              <line {...geom} strokeWidth={13} opacity={0.94} />
+            )}
             {showStep && (
               <>
                 <circle
@@ -506,6 +511,7 @@ function ArrowOverlay(props: {
                   cy={by}
                   r={16}
                   fill={arrow.color}
+                  opacity={arrow.setup ? 0.6 : 1}
                   stroke="#131110"
                   strokeWidth={3}
                 />

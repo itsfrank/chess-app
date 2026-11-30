@@ -16,6 +16,7 @@ import type {
   SessionHighlight,
   SessionLine,
   SessionPositionRef,
+  SessionState,
 } from '../../shared/session';
 import { STANDARD_START_FEN } from '../../shared/session';
 import { analysisArrows } from '../analysis';
@@ -33,6 +34,7 @@ import { useInitialIds } from '../hooks/useInitialIds';
 import { useSession } from '../hooks/useSession';
 import { useSparring } from '../hooks/useSparring';
 import {
+  previewMovesFromFen,
   WHITE_PREVIEW_COLOR,
   type PreviewArrow,
   type PreviewHighlight,
@@ -106,6 +108,42 @@ function clampSidebarWidth(width: number): number {
  * Single-screen interactive chess workspace synchronized with an external coding agent
  * over `/api/sessions/:id/*`, paired with browser Stockfish WASM and browser-direct Lichess Explorer.
  */
+function resolveQuizLead(
+  quiz: SessionState['quiz'],
+  state: SessionState | null,
+): { startFen: string; moves: readonly string[] } | null {
+  if (!quiz) return null;
+  if (quiz.leadMoves && quiz.leadMoves.length > 0) {
+    return {
+      startFen: quiz.leadStartFen ?? STANDARD_START_FEN,
+      moves: quiz.leadMoves,
+    };
+  }
+  if (!state) return null;
+  if (state.ply <= state.moves.length) {
+    try {
+      if (replayFrom(state.startFen, state.moves.slice(0, state.ply)).fen() === quiz.baseFen) {
+        return { startFen: state.startFen, moves: state.moves.slice(0, state.ply) };
+      }
+    } catch {
+      // Fall through to full scan.
+    }
+  }
+  try {
+    const probe = new Chess(state.startFen);
+    if (probe.fen() === quiz.baseFen) return { startFen: state.startFen, moves: [] };
+    for (let i = 0; i < state.moves.length; i++) {
+      probe.move(state.moves[i]!);
+      if (probe.fen() === quiz.baseFen) {
+        return { startFen: state.startFen, moves: state.moves.slice(0, i + 1) };
+      }
+    }
+  } catch {
+    // Custom quiz FEN not on current mainline.
+  }
+  return null;
+}
+
 export function Workspace() {
   const { me, settings, save, openSettings } = useAppContext();
   const session = useSession();
@@ -145,6 +183,8 @@ export function Workspace() {
     step: number | null;
     browsingAway: boolean;
   }>({ quizId: '', step: null, browsingAway: false });
+  const [dismissedGoodAttemptKey, setDismissedGoodAttemptKey] = useState<string | null>(null);
+  const [sendingQuizResults, setSendingQuizResults] = useState(false);
   const newMenuRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
   const agentBodyRef = useRef<HTMLDivElement>(null);
@@ -186,24 +226,51 @@ export function Workspace() {
   const activeOptimistic =
     optimisticMove && state && optimisticMove.sessionId === state.id ? optimisticMove : null;
 
+  const activeQuizSet = state?.quizSet ?? null;
   const activeQuiz = state?.quiz ?? null;
+  const latestQuizStepAttempt =
+    activeQuiz && activeQuiz.status === 'active'
+      ? [...activeQuiz.attempts].reverse().find(attempt => attempt.step === activeQuiz.step)
+      : undefined;
+  const activeGoodAttempt =
+    activeQuiz &&
+    latestQuizStepAttempt &&
+    latestQuizStepAttempt.verdict === 'good' &&
+    dismissedGoodAttemptKey !== `${activeQuiz.id}:${latestQuizStepAttempt.at}`
+      ? latestQuizStepAttempt
+      : null;
   const quizViewMatches = !!activeQuiz && quizView.quizId === activeQuiz.id;
   const browsingAwayFromQuiz = quizViewMatches && quizView.browsingAway;
   const viewingQuiz =
     !!activeQuiz && !browsingAwayFromQuiz && activeLine === null && activeProseLine === null;
-  const quizLineMoves = activeQuiz
-    ? activeQuiz.status === 'active'
-      ? activeQuiz.playedMoves
-      : activeQuiz.solutionMoves
-    : NO_MOVES;
+  const quizLineMoves = useMemo<readonly string[]>(() => {
+    if (!activeQuiz) return NO_MOVES;
+    if (
+      activeQuiz.status === 'revealed' ||
+      (activeQuiz.status === 'solved' && activeQuiz.playedMoves.length === 0)
+    ) {
+      return activeQuiz.solutionMoves;
+    }
+    if (activeGoodAttempt) {
+      return [...activeQuiz.playedMoves, activeGoodAttempt.san];
+    }
+    return activeQuiz.playedMoves;
+  }, [activeQuiz, activeGoodAttempt]);
+  const quizLead = useMemo(() => resolveQuizLead(activeQuiz, state), [activeQuiz, state]);
+  const quizBaseOffset = quizLead?.moves.length ?? 0;
+  const quizNavMoves = useMemo<readonly string[]>(() => {
+    if (!activeQuiz || !quizLead) return quizLineMoves;
+    return [...quizLead.moves, ...quizLineMoves];
+  }, [activeQuiz, quizLead, quizLineMoves]);
   const quizStep =
     quizViewMatches && quizView.step !== null
-      ? Math.max(0, Math.min(quizView.step, quizLineMoves.length))
+      ? Math.max(-quizBaseOffset, Math.min(quizView.step, quizLineMoves.length))
       : quizLineMoves.length;
   const atActiveQuizStep =
     viewingQuiz &&
     !!activeQuiz &&
     activeQuiz.status === 'active' &&
+    !activeGoodAttempt &&
     quizStep === activeQuiz.playedMoves.length;
 
   const shownGame = useMemo(() => {
@@ -220,7 +287,13 @@ export function Workspace() {
         );
       }
       if (viewingQuiz && activeQuiz) {
-        return replayFrom(activeQuiz.baseFen, quizLineMoves.slice(0, quizStep));
+        if (quizLead && quizStep <= 0) {
+          return replayFrom(
+            quizLead.startFen,
+            quizLead.moves.slice(0, quizLead.moves.length + quizStep),
+          );
+        }
+        return replayFrom(activeQuiz.baseFen, quizLineMoves.slice(0, Math.max(0, quizStep)));
       }
       return replayFrom(state.startFen, state.moves.slice(0, state.ply));
     } catch {
@@ -233,6 +306,7 @@ export function Workspace() {
     activeProseLine,
     viewingQuiz,
     activeQuiz,
+    quizLead,
     quizLineMoves,
     quizStep,
   ]);
@@ -278,8 +352,8 @@ export function Workspace() {
         (spar.active.playerColor === 'black' && shownGame.turn() === 'b')));
 
   const quizAllowsTurn =
-    !viewingQuiz ||
     !activeQuiz ||
+    activeQuiz.status !== 'active' ||
     (atActiveQuizStep &&
       ((activeQuiz.side === 'white' && shownGame.turn() === 'w') ||
         (activeQuiz.side === 'black' && shownGame.turn() === 'b')));
@@ -387,16 +461,38 @@ export function Workspace() {
   const startFen = state?.startFen;
   const movesKey = state ? state.moves.join(' ') : '';
   const stableMoves = useMemo(() => (movesKey ? movesKey.split(' ') : NO_MOVES), [movesKey]);
-  const linesJson = state?.lines.length
-    ? JSON.stringify(
-        state.lines.map((l): ProseContextLine => ({
-          id: l.id,
-          baseFen: l.baseFen,
-          basePly: l.basePly,
-          moves: l.moves,
-        })),
-      )
-    : '';
+  const contextLinesSource: ProseContextLine[] = [];
+  if (state?.lines.length) {
+    for (const l of state.lines) {
+      contextLinesSource.push({
+        id: l.id,
+        baseFen: l.baseFen,
+        basePly: l.basePly,
+        moves: l.moves,
+      });
+    }
+  }
+  if (!quizFog && state?.quizContextLines?.length) {
+    for (const l of state.quizContextLines) {
+      contextLinesSource.push({
+        id: l.id,
+        baseFen: l.baseFen,
+        basePly: l.basePly,
+        moves: l.moves,
+      });
+    }
+  }
+  if (state?.contextLines?.length) {
+    for (const l of state.contextLines) {
+      contextLinesSource.push({
+        id: `ctx:${l.id}`,
+        baseFen: l.baseFen,
+        basePly: l.basePly,
+        moves: l.moves,
+      });
+    }
+  }
+  const linesJson = contextLinesSource.length ? JSON.stringify(contextLinesSource) : '';
   const stableContextLines = useMemo<readonly ProseContextLine[]>(
     () => (linesJson ? (JSON.parse(linesJson) as ProseContextLine[]) : []),
     [linesJson],
@@ -625,9 +721,10 @@ export function Workspace() {
     if (atActiveQuizStep && activeQuiz) {
       const stepSpec = activeQuiz.steps[activeQuiz.step];
       const matched = stepSpec?.answers.find(a => a.san === san);
-      const isAccepted = matched?.verdict === 'correct' || matched?.verdict === 'good';
-      if (isAccepted) {
+      const keepOnBoard = matched?.verdict === 'correct' || matched?.verdict === 'good';
+      if (keepOnBoard) {
         pendingMoveCountRef.current += 1;
+        setDismissedGoodAttemptKey(null);
         setOptimisticMove({ sessionId: state.id, game: nextGame });
         setQuizView({ quizId: activeQuiz.id, step: null, browsingAway: false });
         void session.quizAttempt(from, to, promotion).finally(() => {
@@ -657,19 +754,37 @@ export function Workspace() {
       void session.playMoves([...prefix, san], true, basePly, baseFen).finally(finishOptimistic);
       return true;
     }
+    if (viewingQuiz && activeQuiz && activeQuiz.status !== 'active') {
+      const baseFen = quizLead ? quizLead.startFen : activeQuiz.baseFen;
+      const prefix = quizLead
+        ? quizNavMoves.slice(0, Math.max(0, quizBaseOffset + quizStep))
+        : quizLineMoves.slice(0, Math.max(0, quizStep));
+      setQuizView({ quizId: activeQuiz.id, step: null, browsingAway: true });
+      void session.playMoves([...prefix, san], true, 0, baseFen).finally(finishOptimistic);
+      return true;
+    }
     const branch = activeLine !== null || state.ply < state.moves.length;
     void session.playMove(from, to, promotion, branch).finally(finishOptimistic);
     return true;
   };
 
   const handlePlayAnalysisLine = (moves: string[], step: number) => {
-    if (!state) return;
+    if (!state || activeQuiz?.status === 'active') return;
     if (activeProseLine) {
       const prefix = activeProseLine.moves.slice(0, activeProseLine.step);
       const basePly = activeProseLine.basePly;
       const baseFen = activeProseLine.baseFen;
       setProseLine(null);
       void session.playMoves([...prefix, ...moves.slice(0, step)], true, basePly, baseFen);
+      return;
+    }
+    if (viewingQuiz && activeQuiz) {
+      const baseFen = quizLead ? quizLead.startFen : activeQuiz.baseFen;
+      const prefix = quizLead
+        ? quizNavMoves.slice(0, Math.max(0, quizBaseOffset + quizStep))
+        : quizLineMoves.slice(0, Math.max(0, quizStep));
+      setQuizView({ quizId: activeQuiz.id, step: null, browsingAway: true });
+      void session.playMoves([...prefix, ...moves.slice(0, step)], true, 0, baseFen);
       return;
     }
     const branch = activeLine !== null || state.ply < state.moves.length;
@@ -691,7 +806,7 @@ export function Workspace() {
     : activeProseLine
       ? activeProseLine.moves
       : viewingQuiz && activeQuiz
-        ? quizLineMoves
+        ? quizNavMoves
         : (state?.moves ?? []);
   const navPly =
     activeLine && state?.activeLine
@@ -699,7 +814,7 @@ export function Workspace() {
       : activeProseLine
         ? activeProseLine.step
         : viewingQuiz && activeQuiz
-          ? quizStep
+          ? quizBaseOffset + quizStep
           : (state?.ply ?? 0);
   const handleSelectNav = (nextPly: number) => {
     setOptimisticMove(null);
@@ -713,8 +828,18 @@ export function Workspace() {
       return;
     }
     if (viewingQuiz && activeQuiz) {
-      const clamped = Math.max(0, Math.min(quizLineMoves.length, nextPly));
-      setQuizView({ quizId: activeQuiz.id, step: clamped, browsingAway: false });
+      const clamped = Math.max(0, Math.min(quizNavMoves.length, nextPly));
+      const nextQuizStep = clamped - quizBaseOffset;
+      if (activeGoodAttempt && nextQuizStep <= activeQuiz.playedMoves.length) {
+        setDismissedGoodAttemptKey(`${activeQuiz.id}:${activeGoodAttempt.at}`);
+        setQuizView({
+          quizId: activeQuiz.id,
+          step: nextQuizStep === activeQuiz.playedMoves.length ? null : nextQuizStep,
+          browsingAway: false,
+        });
+        return;
+      }
+      setQuizView({ quizId: activeQuiz.id, step: nextQuizStep, browsingAway: false });
       return;
     }
     void session.selectPly(nextPly);
@@ -726,7 +851,6 @@ export function Workspace() {
     fogOfWar: boolean;
   }) => {
     if (!state) return;
-    if (activeQuiz) await session.quizDismiss();
     setOptimisticMove(null);
     setHoveredPreview(null);
     setPinnedMention(null);
@@ -846,11 +970,113 @@ export function Workspace() {
     );
   };
 
+  const quizProseContext = useMemo(() => {
+    if (!viewingQuiz || !activeQuiz) return null;
+    const total = activeQuizSet?.items.length ?? 1;
+    const idx = activeQuizSet?.current ?? 0;
+    const prefix = total > 1 ? `Quiz ${idx + 1}/${total}` : 'Quiz';
+    const label = activeQuiz.baseLabel ? `${prefix} · ${activeQuiz.baseLabel}` : prefix;
+    if (quizLead) {
+      return {
+        label,
+        moves: [...quizNavMoves],
+        step: Math.max(0, Math.min(quizNavMoves.length, quizBaseOffset + quizStep)),
+        shownFen,
+        baseFen: quizLead.startFen,
+        basePly: 0,
+      };
+    }
+    return {
+      label,
+      moves: [...quizLineMoves],
+      step: Math.max(0, Math.min(quizLineMoves.length, quizStep)),
+      shownFen,
+      baseFen: activeQuiz.baseFen,
+    };
+  }, [
+    viewingQuiz,
+    activeQuiz,
+    activeQuizSet,
+    quizLead,
+    quizNavMoves,
+    quizBaseOffset,
+    quizStep,
+    shownFen,
+    quizLineMoves,
+  ]);
+
   const handleAskCoachAboutQuizMove = async (san: string) => {
     if (!state || !activeQuiz) return;
+    const total = activeQuizSet?.items.length ?? 1;
+    const idx = activeQuizSet?.current ?? 0;
+    const prefix = total > 1 ? `Quiz ${idx + 1}/${total}` : 'this quiz';
     await session.sendMessage(
-      `In this quiz ("${activeQuiz.prompt}"), I tried ${san} — why doesn't ${san} work here?`,
+      `In ${prefix} ("${activeQuiz.prompt}"), I tried ${san} — why doesn't ${san} work here?`,
+      quizProseContext ? { proseLine: quizProseContext } : undefined,
     );
+  };
+
+  const handleSendQuizResults = async () => {
+    if (!state || !activeQuizSet || sendingQuizResults) return;
+    const items = activeQuizSet.items;
+    const solvedCount = items.filter(q => q.status === 'solved').length;
+    const revealedCount = items.filter(q => q.status === 'revealed').length;
+
+    const describeItem = (item: (typeof items)[number]) => {
+      const status =
+        item.status === 'solved'
+          ? 'Solved'
+          : item.status === 'revealed'
+            ? 'Revealed'
+            : 'In progress';
+      const wrongMoves = item.attempts
+        .filter(a => a.verdict === 'wrong' || a.verdict === 'unexpected')
+        .map(a => a.san);
+      const uniqueWrong = [...new Set(wrongMoves)];
+      const stats: string[] = [];
+      if (wrongMoves.length > 0) {
+        stats.push(`${wrongMoves.length} wrong (${uniqueWrong.slice(0, 4).join(', ')})`);
+      } else {
+        stats.push('clean');
+      }
+      if (item.hintsRevealed > 0) {
+        stats.push(`${item.hintsRevealed} hint${item.hintsRevealed === 1 ? '' : 's'}`);
+      }
+      const promptMax = items.length > 10 ? 52 : 90;
+      const promptSnippet =
+        item.prompt.length > promptMax
+          ? `${item.prompt.slice(0, promptMax - 1).trimEnd()}…`
+          : item.prompt;
+      return `${status} (${stats.join(', ')}) — ${promptSnippet}`;
+    };
+
+    let text: string;
+    if (items.length === 1) {
+      text = `Finished quiz: ${describeItem(items[0]!)}`;
+    } else {
+      const titlePart = activeQuizSet.title ? ` "${activeQuizSet.title}"` : '';
+      const breakdown =
+        revealedCount > 0
+          ? `${solvedCount}/${items.length} solved, ${revealedCount} revealed`
+          : `all ${solvedCount}/${items.length} solved`;
+      const lines = items.map((item, i) => `${i + 1}. ${describeItem(item)}`);
+      text = `Finished quiz set${titlePart} (${breakdown}):\n${lines.join('\n')}`;
+    }
+    if (text.length > 9800) {
+      text = `${text.slice(0, 9797).trimEnd()}…`;
+    }
+
+    setSendingQuizResults(true);
+    try {
+      await session.sendMessage(
+        text,
+        items.length === 1 && quizProseContext ? { proseLine: quizProseContext } : undefined,
+      );
+      setQuizView({ quizId: '', step: null, browsingAway: false });
+      await session.quizDismiss();
+    } finally {
+      setSendingQuizResults(false);
+    }
   };
 
   const handleStartSelfQuiz = async () => {
@@ -859,8 +1085,8 @@ export function Workspace() {
     const best = analysis.engine.data?.moves[0];
     if (!best) return;
     const lineMoves = best.continuation.slice(0, 3);
+    const effectiveLine = lineMoves.length > 0 ? lineMoves : [best.san];
     const sideName = shownGame.turn() === 'w' ? 'White' : 'Black';
-    const pieceMove = new Chess(shownFen).move(best.san);
     const pieceNames: Record<string, string> = {
       p: 'pawn',
       n: 'knight',
@@ -869,13 +1095,30 @@ export function Workspace() {
       q: 'queen',
       k: 'king',
     };
-    const hintPiece = pieceNames[pieceMove.piece] ?? 'piece';
+    const probe = new Chess(shownFen);
+    const quizSteps: Array<{
+      answers: Array<{ san: string; verdict: 'correct'; reply?: string }>;
+      hint: string;
+    }> = [];
+    for (let i = 0; i < effectiveLine.length; i += 2) {
+      const userMove = probe.move(effectiveLine[i]!);
+      const hintPiece = pieceNames[userMove.piece] ?? 'piece';
+      let replySan: string | undefined;
+      if (i + 1 < effectiveLine.length) {
+        replySan = probe.move(effectiveLine[i + 1]!).san;
+      }
+      quizSteps.push({
+        answers: [
+          { san: userMove.san, verdict: 'correct', ...(replySan ? { reply: replySan } : {}) },
+        ],
+        hint: `Look for an active ${hintPiece} move starting from ${userMove.from}.`,
+      });
+    }
     await session.patchState({
       quiz: {
         prompt: `Find the strongest continuation for ${sideName} in this position.`,
-        solution: lineMoves.length > 0 ? lineMoves : [best.san],
-        hints: [`Look for an active ${hintPiece} move starting from ${pieceMove.from}.`],
-        solutionNote: `Stockfish prefers ${lineMoves.join(' ') || best.san}.`,
+        steps: quizSteps,
+        solutionNote: `Stockfish prefers ${effectiveLine.join(' ')}.`,
         fogOfWar: true,
         fen: shownFen,
       },
@@ -884,8 +1127,19 @@ export function Workspace() {
     setQuizView({ quizId: '', step: null, browsingAway: false });
   };
 
+  const handleUndoGoodAttempt = () => {
+    if (!activeQuiz || !activeGoodAttempt) return;
+    setOptimisticMove(null);
+    setDismissedGoodAttemptKey(`${activeQuiz.id}:${activeGoodAttempt.at}`);
+    setQuizView({ quizId: activeQuiz.id, step: null, browsingAway: false });
+  };
+
   const handleUndo = () => {
     setOptimisticMove(null);
+    if (viewingQuiz && activeGoodAttempt) {
+      handleUndoGoodAttempt();
+      return;
+    }
     if (activeProseLine) {
       if (activeProseLine.step > 0) {
         setProseLine(prev => (prev ? { ...prev, step: prev.step - 1 } : null));
@@ -897,11 +1151,13 @@ export function Workspace() {
 
   const canUndo =
     !!state &&
-    !viewingQuiz &&
-    spar.active?.status !== 'playing' &&
-    (activeLine !== null || activeProseLine !== null
-      ? navPly > 0
-      : state.ply === state.moves.length && state.ply > 0);
+    ((viewingQuiz && !!activeGoodAttempt) ||
+      (!viewingQuiz &&
+        activeQuiz?.status !== 'active' &&
+        spar.active?.status !== 'playing' &&
+        (activeLine !== null || activeProseLine !== null
+          ? navPly > 0
+          : state.ply === state.moves.length && state.ply > 0)));
 
   const statusText =
     activeLine && state?.activeLine
@@ -912,10 +1168,14 @@ export function Workspace() {
           : `Viewing · ${activeProseLine.label}`
         : viewingQuiz && activeQuiz
           ? activeQuiz.status === 'active'
-            ? `Quiz · ${activeQuiz.side === 'white' ? 'White' : 'Black'} to play`
+            ? activeGoodAttempt && quizStep === activeQuiz.playedMoves.length + 1
+              ? `Good move (${activeGoodAttempt.san}) · press ← or Undo to try another move`
+              : atActiveQuizStep
+                ? `Quiz · ${activeQuiz.side === 'white' ? 'White' : 'Black'} to play`
+                : 'Reviewing earlier move · press → to return to quiz'
             : activeQuiz.status === 'solved'
-              ? 'Quiz solved!'
-              : 'Quiz solution'
+              ? 'Quiz solved! Play any move to explore'
+              : 'Quiz solution · play any move to explore'
           : spar.active && spar.active.status === 'playing'
             ? spar.thinking
               ? `${spar.active.engineUsed === 'maia3' ? 'Maia3' : 'Opponent'} is thinking…`
@@ -992,12 +1252,15 @@ export function Workspace() {
       }
       return activeLine.label;
     }
+    if (viewingQuiz && activeQuiz && quizProseContext) {
+      return quizProseContext.label;
+    }
     if (!state || state.ply === 0) return 'Start';
     const san = state.moves[state.ply - 1];
     return san
       ? `After ${formatMoveLabel(state.startFen, state.ply - 1, san)}`
       : `Ply ${state.ply}`;
-  }, [state, activeLine, activeProseLine]);
+  }, [state, activeLine, activeProseLine, viewingQuiz, activeQuiz, quizProseContext]);
 
   const notesTargetLabel = useMemo(() => {
     if (!state || state.notesPly === null) return null;
@@ -1137,13 +1400,6 @@ export function Workspace() {
             <div className="player">
               {seat(flipped ? 'white' : 'black')}
               <div className="board-top-right">
-                <span
-                  className={`agent-connection ${connected ? 'is-live' : 'is-offline'}`}
-                  title={connected ? 'Live session connected' : 'Reconnecting…'}
-                >
-                  <i aria-hidden="true" />
-                  {connected ? 'Live' : loading ? 'Loading…' : 'Reconnecting…'}
-                </span>
                 <OpenInMenu fen={shownFen} flipped={flipped} />
               </div>
             </div>
@@ -1433,8 +1689,20 @@ export function Workspace() {
           {activeQuiz && (
             <QuizCard
               quiz={activeQuiz}
-              isViewingQuiz={viewingQuiz}
+              quizSet={activeQuizSet}
+              activeGoodAttempt={activeGoodAttempt}
+              isViewingQuiz={
+                viewingQuiz &&
+                (activeQuiz.status === 'active'
+                  ? atActiveQuizStep ||
+                    (!!activeGoodAttempt && quizStep === activeQuiz.playedMoves.length + 1)
+                  : quizStep >= 0)
+              }
               quizViewStep={quizStep}
+              coachName={state?.webhook?.label || 'coach'}
+              hasWebhook={!!state?.webhook}
+              sendingResults={sendingQuizResults}
+              onUndoGoodAttempt={handleUndoGoodAttempt}
               onJumpToQuiz={() => {
                 setProseLine(null);
                 if (activeLine) void session.selectLine(null);
@@ -1445,6 +1713,19 @@ export function Workspace() {
                 if (activeLine) void session.selectLine(null);
                 setQuizView({ quizId: activeQuiz.id, step, browsingAway: false });
               }}
+              onNextQuiz={() => {
+                setProseLine(null);
+                if (activeLine) void session.selectLine(null);
+                setQuizView({ quizId: '', step: null, browsingAway: false });
+                void session.quizNext();
+              }}
+              onSelectQuiz={index => {
+                setProseLine(null);
+                if (activeLine) void session.selectLine(null);
+                setQuizView({ quizId: '', step: null, browsingAway: false });
+                void session.quizSelect(index);
+              }}
+              onSendResults={() => void handleSendQuizResults()}
               onHint={() => void session.quizHint()}
               onReveal={() => {
                 setQuizView({ quizId: activeQuiz.id, step: null, browsingAway: false });
@@ -1670,7 +1951,9 @@ export function Workspace() {
                             basePly: activeProseLine.basePly,
                           },
                         }
-                      : {}),
+                      : quizProseContext
+                        ? { proseLine: quizProseContext }
+                        : {}),
                   });
                   if (quotesToSend.length) {
                     setCitedState({ sessionId: state.id, quotes: [] });
@@ -1712,19 +1995,31 @@ export function Workspace() {
         <code>{shownFen}</code>
         <span className="usage status-session">
           {state ? (
-            <button
-              type="button"
-              className="status-copy-id"
-              title="Copy Session ID"
-              onClick={copySessionId}
-            >
-              <Icon name={copiedId ? 'check' : 'copy'} size={12} />
-              {copiedId ? 'Copied ID' : `Session ${state.id}`}
-            </button>
+            <span className="status-session-id">
+              <span>session: {state.id}</span>
+              <button
+                type="button"
+                className={`status-copy-id${copiedId ? ' is-copied' : ''}`}
+                title={copiedId ? 'Copied session ID' : 'Copy session ID'}
+                aria-label="Copy session ID"
+                onClick={copySessionId}
+              >
+                <Icon name={copiedId ? 'check' : 'copy'} size={12} />
+              </button>
+            </span>
           ) : (
-            'No session'
-          )}{' '}
-          · {connected ? 'live' : 'reconnecting…'}
+            <span>No session</span>
+          )}
+          <span className="status-sep" aria-hidden="true">
+            ·
+          </span>
+          <span
+            className={`status-live ${connected ? 'is-live' : 'is-offline'}`}
+            title={connected ? 'Live session connected' : 'Reconnecting…'}
+          >
+            <i aria-hidden="true" />
+            {connected ? 'live' : loading ? 'loading…' : 'reconnecting…'}
+          </span>
         </span>
       </footer>
 
@@ -1785,7 +2080,8 @@ function OpenInMenu({ fen, flipped }: { fen: string; flipped: boolean }) {
         title="Open in Chess.com or Lichess"
         onClick={() => setOpen(v => !v)}
       >
-        <Icon name="externalLink" size={14} />
+        <span>Analyze</span>
+        <Icon name="externalLink" size={13} />
       </button>
       {open && (
         <div className="open-in-menu" role="menu" aria-label="Open position in analysis">
@@ -1916,6 +2212,18 @@ const LineCard = memo(function LineCard(props: {
     [line.baseFen, line.basePly, startFen, moves, contextLines],
   );
 
+  const handleTitlePreview = () => {
+    const startStep = isActive && activeStep > 0 ? activeStep : 0;
+    const remaining = line.moves.slice(startStep);
+    if (remaining.length === 0) return;
+    const fromFen =
+      startStep > 0 ? replayFrom(line.baseFen, line.moves.slice(0, startStep)).fen() : line.baseFen;
+    const arrows = previewMovesFromFen(fromFen, remaining);
+    if (arrows.length > 0) {
+      onHoverMention({ arrows, highlights: [] });
+    }
+  };
+
   return (
     <article
       className={`agent-line ${isActive ? 'is-active' : ''}`}
@@ -1923,10 +2231,17 @@ const LineCard = memo(function LineCard(props: {
     >
       <div className="agent-line-header">
         <button
+          type="button"
           className="agent-line-title"
-          onClick={() =>
-            onSelectStep(line.id, isActive ? Math.min(activeStep + 1, line.moves.length) : 1)
-          }
+          title="Hover to preview arrows · click to step through line"
+          onMouseEnter={handleTitlePreview}
+          onMouseLeave={() => onHoverMention(null)}
+          onFocus={handleTitlePreview}
+          onBlur={() => onHoverMention(null)}
+          onClick={() => {
+            onHoverMention(null);
+            onSelectStep(line.id, isActive ? Math.min(activeStep + 1, line.moves.length) : 1);
+          }}
         >
           <strong>{line.label}</strong>
         </button>

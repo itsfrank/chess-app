@@ -185,8 +185,26 @@ main.moves-open {
   grid-template-columns: 18px 58px minmax(0, 1fr);
 }
 .explorer-line {
-  grid-template-columns: 16px 52px minmax(24px, 1fr) auto auto;
+  grid-template-columns: 14px 48px 36px 46px minmax(112px, 1fr);
   column-gap: 8px;
+}
+.explorer-moves-list.is-expanded {
+  max-height: 186px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+.explorer-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.explorer-more-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 .analysis-panel .switch-label {
   margin-top: 8px;
@@ -1394,12 +1412,22 @@ main.rules-screen {
 .status-session {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+}
+.status-session-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
 }
 .status-copy-id {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
+}
+.status-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 .agent-empty-actions {
   display: flex;
@@ -1544,6 +1572,55 @@ main.rules-screen {
   margin-top: 12px;
   padding: 11px 13px;
 }
+.quiz-card.is-collapsed {
+  padding: 8px 12px;
+}
+.quiz-card-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.quiz-deck-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+}
+.quiz-deck-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.quiz-deck-count {
+  flex-shrink: 0;
+}
+.quiz-deck-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quiz-deck-dots {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.quiz-deck-dot {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.quiz-set-summary {
+  padding: 5px 9px;
+}
 .quiz-card-head {
   display: flex;
   align-items: center;
@@ -1605,6 +1682,7 @@ main.rules-screen {
 .quiz-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding-top: 2px;
 }

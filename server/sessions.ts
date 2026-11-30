@@ -25,6 +25,7 @@ import {
   type SessionAnchor,
   type SessionAnnotations,
   type SessionArrow,
+  type SessionContextLine,
   type SessionEvent,
   type SessionEventType,
   type SessionEventsResponse,
@@ -38,6 +39,7 @@ import {
   type SessionPositionRef,
   type SessionQuiz,
   type SessionQuizOption,
+  type SessionQuizSet,
   type SessionQuizStep,
   type SessionQuizVerdict,
   type SessionState,
@@ -69,9 +71,10 @@ const SQUARE = /^[a-h][1-8]$/;
 const UCI = /^([a-h][1-8])([a-h][1-8])([qrbn])?$/;
 const MAX_HIGHLIGHTS = 32;
 const MAX_LINES = 24;
+const MAX_CONTEXT_LINES = 30;
 const MAX_MESSAGES_RETAINED = 50;
 const MAX_NOTE_ENTRIES_RETAINED = 50;
-const MAX_MESSAGE_LENGTH = 2000;
+const MAX_MESSAGE_LENGTH = 10_000;
 const MAX_CITATIONS_PER_MESSAGE = 5;
 const MAX_CITATION_LENGTH = 500;
 const DEFAULT_AGENT_STATUS_TTL_MS = 90_000;
@@ -114,6 +117,9 @@ type PersistedSession = {
   notesFen?: string | null;
   noteEntries?: SessionNoteEntry[];
   quiz?: SessionQuiz | null;
+  quizSet?: SessionQuizSet | null;
+  quizContextLines?: SessionContextLine[];
+  contextLines?: SessionContextLine[];
   messages?: SessionMessage[];
   webhook?: PersistedWebhook;
   annotations: SessionAnnotations;
@@ -244,6 +250,7 @@ export class SessionManager {
       notesFen: null,
       noteEntries: [],
       quiz: null,
+      quizSet: null,
       messages: [],
       annotations: emptyAnnotations(STANDARD_START_FEN),
       lines: [],
@@ -386,29 +393,85 @@ export class SessionManager {
       body.agentStatus !== undefined ? parseAgentStatus(body.agentStatus) : undefined;
     const isFullReset = clear || body.fen !== undefined || body.pgn !== undefined;
 
-    let nextQuiz: SessionQuiz | null = clear || isFullReset ? null : cloneQuiz(prev.quiz ?? null);
-    if (body.quiz !== undefined) {
-      if (body.quiz === null) {
-        nextQuiz = null;
+    let nextQuizSet: SessionQuizSet | null = clear || isFullReset ? null : resolveQuizSet(prev);
+    const defaultQuizLabel = () =>
+      labelForPosition(
+        nextStartFen,
+        nextMoves,
+        nextActiveLine === null ? nextPly : null,
+        shownFen,
+        nextLines,
+        nextActiveLine,
+      );
+    if (body.quizzes !== undefined) {
+      if (body.quizzes === null) {
+        nextQuizSet = null;
       } else {
-        const defaultQuizLabel = labelForPosition(
-          nextStartFen,
-          nextMoves,
-          nextActiveLine === null ? nextPly : null,
-          shownFen,
-          nextLines,
-          nextActiveLine,
+        if (!Array.isArray(body.quizzes) || body.quizzes.length === 0 || body.quizzes.length > 20) {
+          throw new HttpError(400, 'quizzes must be a non-empty array of up to 20 quizzes');
+        }
+        let quizTitle: string | undefined;
+        if (body.quizTitle !== undefined && body.quizTitle !== null) {
+          if (typeof body.quizTitle !== 'string') {
+            throw new HttpError(400, 'quizTitle must be a string');
+          }
+          const trimmed = body.quizTitle.trim().slice(0, 120);
+          if (trimmed) quizTitle = trimmed;
+        }
+        const label = defaultQuizLabel();
+        const items = body.quizzes.map(rawItem =>
+          parseQuizInput(
+            rawItem,
+            shownFen,
+            label,
+            nextStartFen,
+            nextMoves,
+            nextLines,
+            nextActiveLine,
+          ),
         );
-        nextQuiz = parseQuizInput(
+        nextQuizSet = {
+          id: `qset-${randomBytes(6).toString('hex')}`,
+          ...(quizTitle ? { title: quizTitle } : {}),
+          current: 0,
+          items,
+        };
+      }
+    } else if (body.quiz !== undefined) {
+      if (body.quiz === null) {
+        nextQuizSet = null;
+      } else {
+        const parsed = parseQuizInput(
           body.quiz,
           shownFen,
-          defaultQuizLabel,
+          defaultQuizLabel(),
           nextStartFen,
           nextMoves,
           nextLines,
           nextActiveLine,
         );
+        nextQuizSet = {
+          id: parsed.id,
+          current: 0,
+          items: [parsed],
+        };
       }
+    }
+    const nextQuiz: SessionQuiz | null = nextQuizSet
+      ? cloneQuiz(nextQuizSet.items[nextQuizSet.current]!)
+      : null;
+    const nextQuizContextLines =
+      clear || isFullReset
+        ? []
+        : mergeQuizContextLines(
+            prev.quizContextLines,
+            nextQuizSet ??
+              (body.quiz === null || body.quizzes === null ? resolveQuizSet(prev) : null),
+          );
+    let nextContextLines: SessionContextLine[] =
+      clear || isFullReset ? [] : cloneContextLines(prev.contextLines);
+    if (body.contextLines !== undefined) {
+      nextContextLines = body.contextLines === null ? [] : parseContextLines(body.contextLines);
     }
 
     let nextNoteEntries: SessionNoteEntry[] =
@@ -441,6 +504,18 @@ export class SessionManager {
     const lastNoteEntry = nextNoteEntries[nextNoteEntries.length - 1];
     const hasUnansweredUserMsg =
       !!lastUserMsg && (!lastNoteEntry || lastUserMsg.at >= lastNoteEntry.at);
+
+    let replyToMessage: SessionMessage | undefined;
+    if (body.replyToMessageId !== undefined && body.replyToMessageId !== null) {
+      if (typeof body.replyToMessageId !== 'string' || !body.replyToMessageId.trim()) {
+        throw new HttpError(400, 'replyToMessageId must be a non-empty string or null');
+      }
+      const wantedId = body.replyToMessageId.trim();
+      replyToMessage = prevMessages.find(m => m.id === wantedId);
+      if (!replyToMessage) {
+        throw new HttpError(400, `Unknown replyToMessageId: ${wantedId}`);
+      }
+    }
 
     const notesUpdated = body.notes !== undefined || body.appendNotes !== undefined;
     let notesText: string | undefined;
@@ -476,10 +551,20 @@ export class SessionManager {
           nextMoves,
           nextLines,
           nextActiveLine,
+          prevMessages,
         );
         nextNotesPly = entryPosition.ply;
         nextNotesFen = entryPosition.fen;
       }
+    } else if (replyToMessage) {
+      entryPosition = positionRefFromMessageContext(
+        replyToMessage.context,
+        nextStartFen,
+        nextMoves,
+        nextLines,
+      );
+      nextNotesPly = entryPosition.ply;
+      nextNotesFen = entryPosition.fen;
     } else if (body.notesPly !== undefined) {
       if (body.notesPly === null) {
         nextNotesPly = null;
@@ -487,73 +572,58 @@ export class SessionManager {
       } else {
         const targetPly = parsePly(body.notesPly, nextMoves.length);
         const targetFen = replayStrict(nextStartFen, nextMoves.slice(0, targetPly)).fen();
-        entryPosition = {
-          fen: targetFen,
-          ply: targetPly,
-          label:
-            targetPly === 0
-              ? 'Start'
-              : formatPlyMoveLabel(nextStartFen, targetPly - 1, nextMoves[targetPly - 1]!),
-          activeLine: null,
-        };
-        nextNotesPly = targetPly;
-        nextNotesFen = targetFen;
+        // Guard against mainline drift: if the agent passed `notesPly` matching the unanswered
+        // user message's ply, but the user branched the mainline while waiting, anchor to the
+        // message's immutable `shownFen` instead of silently binding to the new branch.
+        if (
+          !explicitPositionChange &&
+          hasUnansweredUserMsg &&
+          lastUserMsg &&
+          lastUserMsg.context.ply === targetPly &&
+          targetFen !== lastUserMsg.context.shownFen
+        ) {
+          entryPosition = positionRefFromMessageContext(
+            lastUserMsg.context,
+            nextStartFen,
+            nextMoves,
+            nextLines,
+          );
+        } else {
+          entryPosition = {
+            fen: targetFen,
+            ply: targetPly,
+            label:
+              targetPly === 0
+                ? 'Start'
+                : formatPlyMoveLabel(nextStartFen, targetPly - 1, nextMoves[targetPly - 1]!),
+            activeLine: null,
+          };
+        }
+        nextNotesPly = entryPosition.ply;
+        nextNotesFen = entryPosition.fen;
       }
     } else if (!nextNotes.trim()) {
       nextNotesPly = null;
       nextNotesFen = null;
     } else if (notesUpdated) {
       if (!explicitPositionChange && hasUnansweredUserMsg && lastUserMsg) {
-        const ctx = lastUserMsg.context;
-        const validActiveLine =
-          ctx.activeLine && nextLines.some(l => l.id === ctx.activeLine!.id)
-            ? cloneActiveLine(ctx.activeLine)
-            : null;
-        const plyMatches =
-          !validActiveLine &&
-          !ctx.proseLine &&
-          ctx.ply <= nextMoves.length &&
-          replayStrict(nextStartFen, nextMoves.slice(0, ctx.ply)).fen() === ctx.shownFen;
-        entryPosition = {
-          fen: ctx.shownFen,
-          ply: plyMatches ? ctx.ply : null,
-          label: ctx.positionLabel,
-          activeLine: validActiveLine,
-          ...(ctx.proseLine
-            ? {
-                proseLine: {
-                  ...ctx.proseLine,
-                  moves: [...ctx.proseLine.moves],
-                },
-              }
-            : {}),
-        };
-      } else if (
-        body.appendNotes !== undefined &&
-        !explicitPositionChange &&
-        prev.notesStage === 'preliminary' &&
-        lastNoteEntry
-      ) {
+        entryPosition = positionRefFromMessageContext(
+          lastUserMsg.context,
+          nextStartFen,
+          nextMoves,
+          nextLines,
+        );
+      } else if (!explicitPositionChange && prev.notesStage === 'preliminary' && lastNoteEntry) {
         entryPosition = clonePositionRef(lastNoteEntry.position);
-      } else if (
-        body.appendNotes !== undefined &&
-        !explicitPositionChange &&
-        prev.notesStage === 'preliminary' &&
-        prev.notesFen
-      ) {
-        entryPosition = {
-          fen: prev.notesFen,
-          ply: prev.notesPly ?? null,
-          label: labelForPosition(
-            nextStartFen,
-            nextMoves,
-            prev.notesPly ?? null,
-            prev.notesFen,
-            nextLines,
-            null,
-          ),
-          activeLine: null,
-        };
+      } else if (!explicitPositionChange && prev.notesStage === 'preliminary' && prev.notesFen) {
+        entryPosition = positionRefForFen(
+          prev.notesFen,
+          nextStartFen,
+          nextMoves,
+          nextLines,
+          null,
+          prevMessages,
+        );
       } else {
         entryPosition = {
           fen: shownFen,
@@ -582,7 +652,10 @@ export class SessionManager {
       nextAgentStatus = parsedAgentStatus;
     } else if (
       actor === 'agent' &&
-      (notesUpdated || body.lines !== undefined || body.quiz !== undefined) &&
+      (notesUpdated ||
+        body.lines !== undefined ||
+        body.quiz !== undefined ||
+        body.quizzes !== undefined) &&
       body.notesStage !== 'preliminary'
     ) {
       // Publishing final notes/lines implicitly clears any prior working banner.
@@ -618,7 +691,12 @@ export class SessionManager {
           ),
           activeLine: cloneActiveLine(nextActiveLine),
         };
-        if (hasUnansweredUserMsg || nextNoteEntries.length === 0) {
+        const startsNewReply =
+          hasUnansweredUserMsg ||
+          nextNoteEntries.length === 0 ||
+          (!!replyToMessage &&
+            nextNoteEntries[nextNoteEntries.length - 1]?.replyToMessageId !== replyToMessage.id);
+        if (startsNewReply) {
           if (nextNotesStage === 'final') {
             nextNoteEntries = nextNoteEntries.map(e =>
               e.stage === 'preliminary' ? { ...e, stage: 'final' } : e,
@@ -630,6 +708,7 @@ export class SessionManager {
             markdown: notesText,
             stage: nextNotesStage,
             position: resolvedPos,
+            ...(replyToMessage ? { replyToMessageId: replyToMessage.id } : {}),
           });
         } else {
           const prevLast = nextNoteEntries[nextNoteEntries.length - 1]!;
@@ -638,6 +717,7 @@ export class SessionManager {
             markdown: notesText,
             stage: nextNotesStage,
             position: resolvedPos,
+            ...(replyToMessage ? { replyToMessageId: replyToMessage.id } : {}),
           };
         }
       }
@@ -668,6 +748,7 @@ export class SessionManager {
           markdown: cleaned,
           stage: nextNotesStage,
           position: resolvedPos,
+          ...(replyToMessage ? { replyToMessageId: replyToMessage.id } : {}),
         });
       }
     } else if (
@@ -746,6 +827,9 @@ export class SessionManager {
       notesFen: nextNotesFen,
       noteEntries: nextNoteEntries,
       quiz: nextQuiz,
+      quizSet: nextQuizSet,
+      quizContextLines: nextQuizContextLines.length > 0 ? nextQuizContextLines : undefined,
+      contextLines: nextContextLines.length > 0 ? nextContextLines : undefined,
       messages: clear ? [] : cloneMessages(prev.messages),
       annotations: nextAnnotations,
       lines: nextLines,
@@ -768,8 +852,11 @@ export class SessionManager {
       body.notesPly === undefined &&
       body.notesFen === undefined &&
       body.quiz === undefined &&
+      body.quizzes === undefined &&
+      body.quizTitle === undefined &&
       body.agentStatus === undefined &&
       body.lines === undefined &&
+      body.contextLines === undefined &&
       body.activeLine === undefined;
 
     const event: DistributiveOmit<SessionEvent, 'seq' | 'at'> = annotationOnly
@@ -804,8 +891,17 @@ export class SessionManager {
     }
 
     const branch = body.branch === true;
-    const atPly = body.atPly === undefined ? undefined : parsePly(body.atPly, prev.moves.length);
     const requestedBaseFen = body.baseFen === undefined ? undefined : parseFen(body.baseFen);
+    // When `baseFen` is supplied (e.g. from a section-anchored prose line), `atPly` is only an
+    // optional hint to match the current mainline; an out-of-range non-negative ply must not fail.
+    const atPly = (() => {
+      if (body.atPly === undefined) return undefined;
+      if (requestedBaseFen === undefined) return parsePly(body.atPly, prev.moves.length);
+      if (typeof body.atPly !== 'number' || !Number.isInteger(body.atPly) || body.atPly < 0) {
+        throw new HttpError(400, 'atPly must be a non-negative integer');
+      }
+      return body.atPly <= prev.moves.length ? body.atPly : undefined;
+    })();
 
     let nextStartFen = prev.startFen;
     let nextMoves = [...prev.moves];
@@ -1207,7 +1303,7 @@ export class SessionManager {
     return this.snapshot(live, false);
   }
 
-  /** Grades a move attempt, reveals a hint/solution, resets, or dismisses the active quiz. */
+  /** Grades a move attempt, reveals a hint/solution, resets, switches quizzes, or dismisses the quiz set. */
   quizAction(userId: string, sessionId: string, raw: unknown, actor: SessionActor): SessionState {
     const live = this.requireOwned(userId, sessionId);
     const body = asRecord(raw, 'Quiz action payload must be a JSON object');
@@ -1220,18 +1316,25 @@ export class SessionManager {
       action !== 'hint' &&
       action !== 'reveal' &&
       action !== 'reset' &&
+      action !== 'next' &&
+      action !== 'select' &&
       action !== 'dismiss'
     ) {
       throw new HttpError(400, 'Unknown quiz action');
     }
 
+    const existingSet = resolveQuizSet(prev);
+
     if (action === 'dismiss') {
-      if (!prev.quiz) return this.snapshot(live, false);
-      const quizId = prev.quiz.id;
+      if (!existingSet) return this.snapshot(live, false);
+      const quizId = existingSet.items[existingSet.current]!.id;
+      const retainedContextLines = mergeQuizContextLines(prev.quizContextLines, existingSet);
       const nextData: PersistedSession = {
         ...prev,
         version: prev.version + 1,
         quiz: null,
+        quizSet: null,
+        ...(retainedContextLines.length > 0 ? { quizContextLines: retainedContextLines } : {}),
         updatedAt: new Date().toISOString(),
       };
       this.commit(live, nextData, [
@@ -1240,44 +1343,111 @@ export class SessionManager {
       return this.snapshot(live, false);
     }
 
-    if (!prev.quiz) {
+    if (!existingSet) {
       throw new HttpError(409, 'No active quiz in this session', 'NO_ACTIVE_QUIZ');
     }
 
-    const nextQuiz = cloneQuiz(prev.quiz)!;
     const now = new Date().toISOString();
 
-    if (action === 'hint') {
-      if (nextQuiz.status !== 'active') return this.snapshot(live, false);
-      if (nextQuiz.hintsRevealed < nextQuiz.hints.length) {
-        nextQuiz.hintsRevealed += 1;
+    if (action === 'next' || action === 'select') {
+      let targetIdx: number;
+      if (action === 'select') {
+        if (
+          typeof body.index !== 'number' ||
+          !Number.isInteger(body.index) ||
+          body.index < 0 ||
+          body.index >= existingSet.items.length
+        ) {
+          throw new HttpError(
+            400,
+            `quiz index must be an integer between 0 and ${existingSet.items.length - 1}`,
+          );
+        }
+        targetIdx = body.index;
+      } else {
+        // Prefer the next unsolved quiz after current, wrapping around if needed.
+        const total = existingSet.items.length;
+        let found: number | null = null;
+        for (let offset = 1; offset < total; offset++) {
+          const candidate = (existingSet.current + offset) % total;
+          if (existingSet.items[candidate]!.status === 'active') {
+            found = candidate;
+            break;
+          }
+        }
+        targetIdx = found ?? Math.min(existingSet.current + 1, total - 1);
       }
+      if (targetIdx === existingSet.current) return this.snapshot(live, false);
+      existingSet.current = targetIdx;
+      const selectedQuiz = existingSet.items[targetIdx]!;
       const nextData: PersistedSession = {
         ...prev,
         version: prev.version + 1,
-        quiz: nextQuiz,
+        quiz: cloneQuiz(selectedQuiz),
+        quizSet: existingSet,
         updatedAt: now,
       };
       this.commit(live, nextData, [
-        { actor, type: 'quiz', quizId: nextQuiz.id, action: 'hint', status: nextQuiz.status },
+        {
+          actor,
+          type: 'quiz',
+          quizId: selectedQuiz.id,
+          action,
+          status: selectedQuiz.status,
+          index: targetIdx,
+        },
       ]);
       return this.snapshot(live, false);
+    }
+
+    const nextQuiz = cloneQuiz(existingSet.items[existingSet.current]!)!;
+    const commitQuizUpdate = (event: DistributiveOmit<SessionEvent, 'seq' | 'at'>) => {
+      existingSet.items[existingSet.current] = nextQuiz;
+      const nextData: PersistedSession = {
+        ...prev,
+        version: prev.version + 1,
+        quiz: cloneQuiz(nextQuiz),
+        quizSet: existingSet,
+        updatedAt: now,
+      };
+      this.commit(live, nextData, [event]);
+      return this.snapshot(live, false);
+    };
+
+    if (action === 'hint') {
+      if (nextQuiz.status !== 'active') return this.snapshot(live, false);
+      const hasPerStepHints = nextQuiz.steps.some(step => (step.hints?.length ?? 0) > 0);
+      if (hasPerStepHints) {
+        const currentStep = nextQuiz.steps[nextQuiz.step];
+        const stepHints = currentStep?.hints ?? [];
+        const revealed = currentStep?.hintsRevealed ?? 0;
+        if (currentStep && revealed < stepHints.length) {
+          currentStep.hintsRevealed = revealed + 1;
+          nextQuiz.hintsRevealed += 1;
+        }
+      } else if (nextQuiz.hintsRevealed < nextQuiz.hints.length) {
+        nextQuiz.hintsRevealed += 1;
+      }
+      return commitQuizUpdate({
+        actor,
+        type: 'quiz',
+        quizId: nextQuiz.id,
+        action: 'hint',
+        status: nextQuiz.status,
+      });
     }
 
     if (action === 'reveal') {
       nextQuiz.status = 'revealed';
       nextQuiz.playedMoves = [...nextQuiz.solutionMoves];
       nextQuiz.step = nextQuiz.steps.length;
-      const nextData: PersistedSession = {
-        ...prev,
-        version: prev.version + 1,
-        quiz: nextQuiz,
-        updatedAt: now,
-      };
-      this.commit(live, nextData, [
-        { actor, type: 'quiz', quizId: nextQuiz.id, action: 'reveal', status: 'revealed' },
-      ]);
-      return this.snapshot(live, false);
+      return commitQuizUpdate({
+        actor,
+        type: 'quiz',
+        quizId: nextQuiz.id,
+        action: 'reveal',
+        status: 'revealed',
+      });
     }
 
     if (action === 'reset') {
@@ -1285,17 +1455,17 @@ export class SessionManager {
       nextQuiz.playedMoves = [];
       nextQuiz.attempts = [];
       nextQuiz.hintsRevealed = 0;
+      for (const step of nextQuiz.steps) {
+        if (step.hints?.length) step.hintsRevealed = 0;
+      }
       nextQuiz.status = 'active';
-      const nextData: PersistedSession = {
-        ...prev,
-        version: prev.version + 1,
-        quiz: nextQuiz,
-        updatedAt: now,
-      };
-      this.commit(live, nextData, [
-        { actor, type: 'quiz', quizId: nextQuiz.id, action: 'reset', status: 'active' },
-      ]);
-      return this.snapshot(live, false);
+      return commitQuizUpdate({
+        actor,
+        type: 'quiz',
+        quizId: nextQuiz.id,
+        action: 'reset',
+        status: 'active',
+      });
     }
 
     // action === 'attempt'
@@ -1336,11 +1506,11 @@ export class SessionManager {
       nextQuiz.attempts.splice(0, nextQuiz.attempts.length - 40);
     }
 
-    if (verdict === 'correct' || verdict === 'good') {
+    const hasCorrectAnswer = currentStep.answers.some(a => a.verdict === 'correct');
+    const advancesStep = verdict === 'correct' || (verdict === 'good' && !hasCorrectAnswer);
+
+    if (advancesStep) {
       nextQuiz.playedMoves.push(played.san);
-      const isMainLineMove =
-        nextQuiz.step < nextQuiz.steps.length &&
-        currentStep.answers.find(a => a.verdict === 'correct')?.san === played.san;
       if (matched?.reply) {
         try {
           const replyMove = applyMoveToken(game, matched.reply);
@@ -1349,36 +1519,21 @@ export class SessionManager {
           // Ignore malformed reply; step still completes safely.
         }
       }
-      if (verdict === 'good' && !isMainLineMove && !matched?.reply) {
-        nextQuiz.step = nextQuiz.steps.length;
+      nextQuiz.step += 1;
+      if (nextQuiz.step >= nextQuiz.steps.length) {
         nextQuiz.status = 'solved';
-      } else {
-        nextQuiz.step += 1;
-        if (nextQuiz.step >= nextQuiz.steps.length) {
-          nextQuiz.status = 'solved';
-        }
       }
     }
 
-    const nextData: PersistedSession = {
-      ...prev,
-      version: prev.version + 1,
-      quiz: nextQuiz,
-      updatedAt: now,
-    };
-
-    this.commit(live, nextData, [
-      {
-        actor,
-        type: 'quiz',
-        quizId: nextQuiz.id,
-        action: 'attempt',
-        san: played.san,
-        verdict,
-        status: nextQuiz.status,
-      },
-    ]);
-    return this.snapshot(live, false);
+    return commitQuizUpdate({
+      actor,
+      type: 'quiz',
+      quizId: nextQuiz.id,
+      action: 'attempt',
+      san: played.san,
+      verdict,
+      status: nextQuiz.status,
+    });
   }
 
   /** Re-attempts webhook delivery for a previously recorded session message. */
@@ -1809,6 +1964,7 @@ export class SessionManager {
     const fen = mainGame.fen();
     const shownGame = shownGameOf(mainGame, data.lines, data.activeLine);
     const shownFen = shownGame.fen();
+    const quizSet = resolveQuizSet(data);
     return {
       id: data.id,
       version: data.version,
@@ -1830,7 +1986,12 @@ export class SessionManager {
       notesPly: data.notesPly ?? null,
       notesFen: data.notesFen ?? null,
       noteEntries: cloneNoteEntries(data.noteEntries),
-      quiz: cloneQuiz(data.quiz ?? null),
+      quiz: quizSet ? cloneQuiz(quizSet.items[quizSet.current]!) : null,
+      quizSet,
+      ...(data.quizContextLines?.length
+        ? { quizContextLines: cloneContextLines(data.quizContextLines) }
+        : {}),
+      ...(data.contextLines?.length ? { contextLines: cloneContextLines(data.contextLines) } : {}),
       agentStatus: live.agentStatus ? { ...live.agentStatus } : null,
       messages: cloneMessages(data.messages),
       webhook: summarizeWebhook(data.webhook),
@@ -2075,18 +2236,92 @@ function cloneNoteEntries(entries?: readonly SessionNoteEntry[]): SessionNoteEnt
   return entries ? entries.map(cloneNoteEntry) : [];
 }
 
+function cloneContextLines(lines?: readonly SessionContextLine[]): SessionContextLine[] {
+  return lines ? lines.map(line => ({ ...line, moves: [...line.moves] })) : [];
+}
+
+function mergeQuizContextLines(
+  existing: readonly SessionContextLine[] | undefined,
+  quizSet: SessionQuizSet | null,
+): SessionContextLine[] {
+  const out: SessionContextLine[] = [];
+  const seen = new Set<string>();
+  const add = (line: SessionContextLine) => {
+    if (line.moves.length === 0) return;
+    const key = `${line.baseFen}|${line.moves.join(' ')}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ ...line, moves: [...line.moves] });
+  };
+  if (quizSet) {
+    for (const item of quizSet.items) {
+      const baseFen = item.leadStartFen ?? item.baseFen;
+      const moves = [...(item.leadMoves ?? []), ...item.solutionMoves];
+      add({ id: `quizctx-${item.id}`, baseFen, basePly: 0, moves });
+    }
+  }
+  if (existing) {
+    for (const line of existing) add(line);
+  }
+  return out.slice(0, 30);
+}
+
 function cloneQuiz(quiz: SessionQuiz | null | undefined): SessionQuiz | null {
   if (!quiz) return null;
+  const hasExplicitStepHints = quiz.steps.some(step => (step.hints?.length ?? 0) > 0);
+  const autoMapTopLevelHints =
+    !hasExplicitStepHints &&
+    quiz.hints.length > 0 &&
+    (quiz.steps.length === 1 || quiz.hints.length <= quiz.steps.length);
+
   return {
     ...quiz,
+    ...(quiz.leadMoves ? { leadMoves: [...quiz.leadMoves] } : {}),
     hints: [...quiz.hints],
-    steps: quiz.steps.map(step => ({
-      fen: step.fen,
-      answers: step.answers.map(answer => ({ ...answer })),
-    })),
+    steps: quiz.steps.map((step, idx) => {
+      let stepHints = step.hints ? [...step.hints] : undefined;
+      let stepHintsRevealed = step.hintsRevealed;
+      if (autoMapTopLevelHints) {
+        if (quiz.steps.length === 1) {
+          stepHints = [...quiz.hints];
+          stepHintsRevealed = Math.min(stepHints.length, quiz.hintsRevealed);
+        } else if (idx < quiz.hints.length) {
+          stepHints = [quiz.hints[idx]!];
+          stepHintsRevealed = 0;
+        }
+      }
+      return {
+        fen: step.fen,
+        answers: step.answers.map(answer => ({ ...answer })),
+        ...(stepHints?.length ? { hints: stepHints, hintsRevealed: stepHintsRevealed ?? 0 } : {}),
+      };
+    }),
     playedMoves: [...quiz.playedMoves],
     solutionMoves: [...quiz.solutionMoves],
     attempts: quiz.attempts.map(attempt => ({ ...attempt })),
+  };
+}
+
+function resolveQuizSet(data: Pick<PersistedSession, 'quiz' | 'quizSet'>): SessionQuizSet | null {
+  if (data.quizSet && Array.isArray(data.quizSet.items) && data.quizSet.items.length > 0) {
+    const items = data.quizSet.items
+      .map(item => cloneQuiz(item))
+      .filter((item): item is SessionQuiz => item !== null);
+    if (items.length === 0) return null;
+    const current = Math.max(0, Math.min(items.length - 1, data.quizSet.current ?? 0));
+    return {
+      id: data.quizSet.id,
+      ...(data.quizSet.title ? { title: data.quizSet.title } : {}),
+      current,
+      items,
+    };
+  }
+  const single = cloneQuiz(data.quiz ?? null);
+  if (!single) return null;
+  return {
+    id: single.id,
+    current: 0,
+    items: [single],
   };
 }
 
@@ -2119,11 +2354,38 @@ function parseQuizInput(
     fogOfWar = entry.fogOfWar;
   }
 
-  const baseFen = entry.fen !== undefined ? parseFen(entry.fen) : defaultFen;
-  const baseLabel =
-    entry.fen !== undefined && baseFen !== defaultFen
-      ? positionRefForFen(baseFen, startFen, moves, lines, activeLine).label
-      : defaultLabel;
+  let baseFen: string;
+  let baseLabel: string;
+  let leadStartFen: string | undefined;
+  let leadMoves: string[] | undefined;
+
+  if (entry.moves !== undefined) {
+    if (!Array.isArray(entry.moves) || entry.moves.length > 200) {
+      throw new HttpError(400, 'quiz.moves must be an array of up to 200 SAN/UCI moves');
+    }
+    const start = entry.startFen !== undefined ? parseFen(entry.startFen) : STANDARD_START_FEN;
+    const leadGame = new Chess(start);
+    const canonicalLead: string[] = [];
+    for (const token of entry.moves) {
+      if (typeof token !== 'string' || !token.trim()) {
+        throw new HttpError(400, 'Each move in quiz.moves must be a non-empty string');
+      }
+      canonicalLead.push(applyMoveToken(leadGame, token).san);
+    }
+    baseFen = leadGame.fen();
+    baseLabel =
+      canonicalLead.length === 0
+        ? 'Start'
+        : `After ${formatPlyMoveLabel(start, canonicalLead.length - 1, canonicalLead[canonicalLead.length - 1]!)}`;
+    leadStartFen = start;
+    leadMoves = canonicalLead;
+  } else {
+    baseFen = entry.fen !== undefined ? parseFen(entry.fen) : defaultFen;
+    baseLabel =
+      entry.fen !== undefined && baseFen !== defaultFen
+        ? positionRefForFen(baseFen, startFen, moves, lines, activeLine).label
+        : defaultLabel;
+  }
   const side: PlayerColor = new Chess(baseFen).turn() === 'w' ? 'white' : 'black';
 
   const hints: string[] = [];
@@ -2195,7 +2457,31 @@ function parseQuizInput(
           `quiz.steps[${idx}] must include at least one "correct" or "good" answer`,
         );
       }
-      steps.push({ fen: stepFen, answers });
+      const stepHints: string[] = [];
+      if (stepObj.hint !== undefined && stepObj.hint !== null) {
+        if (typeof stepObj.hint !== 'string') {
+          throw new HttpError(400, `quiz.steps[${idx}].hint must be a string`);
+        }
+        const cleaned = stepObj.hint.trim().slice(0, 240);
+        if (cleaned) stepHints.push(cleaned);
+      }
+      if (stepObj.hints !== undefined) {
+        if (!Array.isArray(stepObj.hints)) {
+          throw new HttpError(400, `quiz.steps[${idx}].hints must be an array`);
+        }
+        for (const item of stepObj.hints.slice(0, 4)) {
+          if (typeof item !== 'string') {
+            throw new HttpError(400, `Each hint in quiz.steps[${idx}].hints must be a string`);
+          }
+          const cleaned = item.trim().slice(0, 240);
+          if (cleaned && !stepHints.includes(cleaned)) stepHints.push(cleaned);
+        }
+      }
+      steps.push({
+        fen: stepFen,
+        answers,
+        ...(stepHints.length > 0 ? { hints: stepHints.slice(0, 4), hintsRevealed: 0 } : {}),
+      });
       const appliedMain = applyMoveToken(game, main.san);
       solutionMoves.push(appliedMain.san);
       if (main.reply) {
@@ -2274,12 +2560,27 @@ function parseQuizInput(
     throw new HttpError(400, 'quiz must include either solution or steps');
   }
 
+  const hasExplicitStepHints = steps.some(step => (step.hints?.length ?? 0) > 0);
+  if (!hasExplicitStepHints && hints.length > 0) {
+    if (steps.length === 1) {
+      steps[0]!.hints = [...hints];
+      steps[0]!.hintsRevealed = 0;
+    } else if (hints.length <= steps.length) {
+      for (let i = 0; i < hints.length; i++) {
+        steps[i]!.hints = [hints[i]!];
+        steps[i]!.hintsRevealed = 0;
+      }
+    }
+  }
+
   return {
     id: `quiz-${randomBytes(6).toString('hex')}`,
     prompt,
     hints,
     baseFen,
     baseLabel,
+    ...(leadStartFen !== undefined ? { leadStartFen } : {}),
+    ...(leadMoves !== undefined ? { leadMoves } : {}),
     side,
     steps,
     playedMoves: [],
@@ -2360,12 +2661,71 @@ function labelForPosition(
   return `Move ${fullMove} (${side})`;
 }
 
+function findLineMatchForFen(
+  targetFen: string,
+  lines: readonly SessionLine[],
+): { activeLine: SessionActiveLine; label: string } | null {
+  for (const line of lines) {
+    try {
+      const probe = new Chess(line.baseFen);
+      for (let i = 0; i < line.moves.length; i++) {
+        probe.move(line.moves[i]!);
+        if (probe.fen() === targetFen) {
+          return {
+            activeLine: { id: line.id, step: i + 1 },
+            label: formatPlyMoveLabel(line.baseFen, i, line.moves[i]!),
+          };
+        }
+      }
+    } catch {
+      // Ignore malformed line; try next.
+    }
+  }
+  return null;
+}
+
+function positionRefFromMessageContext(
+  ctx: SessionMessageContext,
+  startFen: string,
+  moves: readonly string[],
+  lines: readonly SessionLine[],
+): SessionPositionRef {
+  const validActiveLine =
+    ctx.activeLine && lines.some(l => l.id === ctx.activeLine!.id)
+      ? cloneActiveLine(ctx.activeLine)
+      : null;
+  const plyMatches =
+    !validActiveLine &&
+    !ctx.proseLine &&
+    ctx.ply <= moves.length &&
+    replayStrict(startFen, moves.slice(0, ctx.ply)).fen() === ctx.shownFen;
+  const matchedLine =
+    !validActiveLine && !plyMatches && !ctx.proseLine
+      ? findLineMatchForFen(ctx.shownFen, lines)
+      : null;
+  return {
+    fen: ctx.shownFen,
+    ply: plyMatches ? ctx.ply : null,
+    label: ctx.positionLabel,
+    activeLine: validActiveLine ?? matchedLine?.activeLine ?? null,
+    ...(ctx.proseLine
+      ? {
+          proseLine: {
+            ...ctx.proseLine,
+            moves: [...ctx.proseLine.moves],
+          },
+        }
+      : {}),
+  };
+}
+
 function positionRefForFen(
   targetFen: string,
   startFen: string,
   moves: readonly string[],
   lines: readonly SessionLine[],
   activeLine: SessionActiveLine | null,
+  messages: readonly SessionMessage[] = [],
 ): SessionPositionRef {
   if (activeLine) {
     const line = lines.find(l => l.id === activeLine.id);
@@ -2395,6 +2755,21 @@ function positionRefForFen(
         activeLine: null,
       };
     }
+  }
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i]!;
+    if (msg.context.shownFen === targetFen) {
+      return positionRefFromMessageContext(msg.context, startFen, moves, lines);
+    }
+  }
+  const lineMatch = findLineMatchForFen(targetFen, lines);
+  if (lineMatch) {
+    return {
+      fen: targetFen,
+      ply: null,
+      label: lineMatch.label,
+      activeLine: lineMatch.activeLine,
+    };
   }
   return {
     fen: targetFen,
@@ -2785,6 +3160,29 @@ function parseLines(
     const id = seen.has(rawId) ? `${rawId}-${index + 1}` : rawId;
     seen.add(id);
     return { id, label, ...(note ? { note } : {}), color, from, baseFen, basePly, moves };
+  });
+}
+
+function parseContextLines(value: unknown): SessionContextLine[] {
+  if (!Array.isArray(value)) throw new HttpError(400, 'contextLines must be an array or null');
+  if (value.length > MAX_CONTEXT_LINES) {
+    throw new HttpError(400, `At most ${MAX_CONTEXT_LINES} contextLines are allowed`);
+  }
+  const seen = new Set<string>();
+  return value.map((item, index) => {
+    const entry = asRecord(item, `contextLines[${index}] must be an object`);
+    const baseFen = entry.startFen === undefined ? STANDARD_START_FEN : parseFen(entry.startFen);
+    const moves = parseMoveList(baseFen, entry.moves, `contextLines[${index}].moves`);
+    if (moves.length === 0) {
+      throw new HttpError(400, `contextLines[${index}].moves must contain at least one move`);
+    }
+    const rawId =
+      typeof entry.id === 'string' && entry.id.trim()
+        ? entry.id.trim().slice(0, 48)
+        : `ctx-${index + 1}`;
+    const id = seen.has(rawId) ? `${rawId}-${index + 1}` : rawId;
+    seen.add(id);
+    return { id, baseFen, basePly: 0, moves };
   });
 }
 

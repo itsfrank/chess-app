@@ -603,6 +603,11 @@ describe('SessionManager', () => {
           solution: ['Nxe4', 'Bd2', 'Nxd2', 'Qxd2'],
           alternatives: [
             { san: 'g6', verdict: 'wrong', feedback: 'Too slow — lets White unpin with 9. Bd2.' },
+            {
+              san: 'Nbd7',
+              verdict: 'good',
+              feedback: 'Playable development, but you can win material right away!',
+            },
           ],
           hints: ['Look at the c3 knight on the e1-a5 diagonal.'],
           solutionNote: '8...Nxe4! wins a clean pawn because Nc3 is pinned to Ke1.',
@@ -651,11 +656,27 @@ describe('SessionManager', () => {
     expect(s5.quiz?.step).toBe(0);
     expect(s5.quiz?.attempts[1]).toMatchObject({ san: 'e6', verdict: 'unexpected' });
 
+    // Good (playable alternative) move records positive feedback without solving or advancing
+    const s5Good = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s5.version, action: 'attempt', san: 'Nbd7' },
+      'user',
+    );
+    expect(s5Good.quiz?.step).toBe(0);
+    expect(s5Good.quiz?.status).toBe('active');
+    expect(s5Good.quiz?.playedMoves).toEqual([]);
+    expect(s5Good.quiz?.attempts[2]).toMatchObject({
+      san: 'Nbd7',
+      verdict: 'good',
+      feedback: 'Playable development, but you can win material right away!',
+    });
+
     // Correct first move plays Nxe4 + opponent auto-reply Bd2 and advances to step 1
     const s6 = manager.quizAction(
       'u1',
       s.id,
-      { expectedVersion: s5.version, action: 'attempt', san: 'Nxe4' },
+      { expectedVersion: s5Good.version, action: 'attempt', san: 'Nxe4' },
       'user',
     );
     expect(s6.quiz?.step).toBe(1);
@@ -697,7 +718,146 @@ describe('SessionManager', () => {
       'user',
     );
     expect(s8.quiz).toBeNull();
+    expect(s8.quizSet).toBeNull();
     expect(s8.moves).toHaveLength(15);
+  });
+
+  it('supports multi-quiz decks with lead-in moves, next/select navigation, and mid-drill coach replies', () => {
+    const manager = new SessionManager();
+    const s = manager.create('u1');
+
+    const s2 = manager.setState(
+      'u1',
+      s.id,
+      {
+        expectedVersion: s.version,
+        quizTitle: 'Opening tactics',
+        quizzes: [
+          {
+            prompt: 'Punish 3. Nxe5?',
+            moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Nxe5'],
+            solution: ['Nxe5'],
+            hints: ['Just recapture!'],
+            fogOfWar: true,
+          },
+          {
+            prompt: 'Develop with tempo against the queen',
+            moves: ['e4', 'e5', 'Qh5'],
+            solution: ['Nc6'],
+            fogOfWar: true,
+          },
+          {
+            prompt: 'Strike the center in the Sicilian',
+            moves: ['e4', 'c5', 'Nf3', 'd6'],
+            solution: ['d4', 'cxd4', 'Nxd4'],
+            fogOfWar: true,
+          },
+        ],
+      },
+      'agent',
+    );
+
+    expect(s2.quizSet).toMatchObject({
+      title: 'Opening tactics',
+      current: 0,
+    });
+    expect(s2.quizSet?.items).toHaveLength(3);
+    expect(s2.quiz?.prompt).toBe('Punish 3. Nxe5?');
+    expect(s2.quiz?.leadMoves).toEqual(['e4', 'e5', 'Nf3', 'Nc6', 'Nxe5']);
+    expect(s2.quiz?.baseLabel).toBe('After 3. Nxe5');
+
+    // Solve quiz 1
+    const s3 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s2.version, action: 'attempt', san: 'Nxe5' },
+      'user',
+    );
+    expect(s3.quiz?.status).toBe('solved');
+    expect(s3.quizSet?.items[0]?.status).toBe('solved');
+
+    // Advance to quiz 2 via 'next'
+    const s4 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s3.version, action: 'next' },
+      'user',
+    );
+    expect(s4.quizSet?.current).toBe(1);
+    expect(s4.quiz?.prompt).toBe('Develop with tempo against the queen');
+    expect(s4.quiz?.leadMoves).toEqual(['e4', 'e5', 'Qh5']);
+
+    // Mid-drill coach reply (omitting quiz/quizzes) preserves the remaining queue intact
+    const s5 = manager.setState(
+      'u1',
+      s.id,
+      {
+        expectedVersion: s4.version,
+        notes: 'Good question — 2...g6? runs into 3. Qxe5+ winning the rook!',
+      },
+      'agent',
+    );
+    expect(s5.quizSet?.current).toBe(1);
+    expect(s5.quizSet?.items).toHaveLength(3);
+    expect(s5.quizSet?.items[0]?.status).toBe('solved');
+    expect(s5.quiz?.status).toBe('active');
+
+    // Jump back to review quiz 1 via 'select'
+    const s6 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s5.version, action: 'select', index: 0 },
+      'user',
+    );
+    expect(s6.quizSet?.current).toBe(0);
+    expect(s6.quiz?.status).toBe('solved');
+
+    // Calling 'next' from solved quiz 1 jumps to next active quiz (index 1)
+    const s7 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s6.version, action: 'next' },
+      'user',
+    );
+    expect(s7.quizSet?.current).toBe(1);
+
+    // Reveal quiz 2 and advance to quiz 3
+    const s8 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s7.version, action: 'reveal' },
+      'user',
+    );
+    expect(s8.quiz?.status).toBe('revealed');
+    const s9 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s8.version, action: 'next' },
+      'user',
+    );
+    expect(s9.quizSet?.current).toBe(2);
+    expect(s9.quiz?.prompt).toBe('Strike the center in the Sicilian');
+
+    // Dismiss clears the whole set while retaining quizContextLines for post-quiz debrief hovering
+    const s10 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s9.version, action: 'dismiss' },
+      'user',
+    );
+    expect(s10.quiz).toBeNull();
+    expect(s10.quizSet).toBeNull();
+    expect(s10.quizContextLines).toHaveLength(3);
+    expect(s10.quizContextLines?.[0]?.moves).toEqual(['e4', 'e5', 'Nf3', 'Nc6', 'Nxe5', 'Nxe5']);
+    expect(s10.quizContextLines?.[2]?.moves).toEqual([
+      'e4',
+      'c5',
+      'Nf3',
+      'd6',
+      'd4',
+      'cxd4',
+      'Nxd4',
+    ]);
   });
 
   it('commits moves cleanly from a jumped historical baseFen even after mainline diverged', () => {
@@ -752,5 +912,330 @@ describe('SessionManager', () => {
     expect(afterAnchorBranch.startFen).toBe(s2.startFen);
     expect(afterAnchorBranch.moves).toEqual(['d4', 'Nf6', 'c4', 'c5', 'd5', 'b5', 'Nf3']);
     expect(afterAnchorBranch.ply).toBe(7);
+  });
+
+  it('prevents coach reply position drift when the user branches the mainline while waiting', () => {
+    const manager = new SessionManager();
+    const s = manager.create('u1');
+
+    // Coach sets up 1. d4 Nf6 2. c4 c5 with sidebar lines for 3. Nf3 and 3. Nc3
+    const s2 = manager.setState(
+      'u1',
+      s.id,
+      {
+        expectedVersion: s.version,
+        moves: ['d4', 'Nf6', 'c4', 'c5'],
+        lines: [
+          {
+            id: 'nf3-line',
+            label: '3. Nf3 cxd4 4. Nxd4 e5!',
+            moves: ['Nf3', 'cxd4', 'Nxd4', 'e5'],
+          },
+          {
+            id: 'nc3-line',
+            label: '3. Nc3 cxd4 4. Qxd4 Nc6!',
+            moves: ['Nc3', 'cxd4', 'Qxd4', 'Nc6'],
+          },
+        ],
+      },
+      'agent',
+    );
+
+    // User plays 3. Nf3 cxd4 4. Nxd4 on the mainline (ply 7) and asks about 4...Nc6
+    const afterNf3 = manager.playMove(
+      'u1',
+      s.id,
+      { expectedVersion: s2.version, moves: ['Nf3', 'cxd4', 'Nxd4'] },
+      'user',
+    );
+    const nxd4Fen = afterNf3.shownFen;
+    const afterMsg = manager.sendMessage(
+      'u1',
+      s.id,
+      { expectedVersion: afterNf3.version, text: 'Is 4...Nc6 good here?' },
+      'user',
+    );
+    const msgId = afterMsg.messages[0]!.id;
+    expect(afterMsg.messages[0]!.context.ply).toBe(7);
+    expect(afterMsg.messages[0]!.context.positionLabel).toBe('4. Nxd4');
+
+    // While waiting for coach, user jumps back to ply 4 and branches into 3. Nc3 cxd4 4. Qxd4 (also ply 7!)
+    const atPly4 = manager.navigate(
+      'u1',
+      s.id,
+      { expectedVersion: afterMsg.version, action: 'ply', ply: 4 },
+      'user',
+    );
+    const afterNc3 = manager.playMove(
+      'u1',
+      s.id,
+      { expectedVersion: atPly4.version, moves: ['Nc3', 'cxd4', 'Qxd4'], branch: true },
+      'user',
+    );
+    expect(afterNc3.ply).toBe(7);
+    expect(afterNc3.shownFen).not.toBe(nxd4Fen);
+
+    // 1) Legacy agent passing notesPly: 7 still stays anchored to 4. Nxd4 (drift guard!)
+    const replyViaPly = manager.setState(
+      'u1',
+      s.id,
+      {
+        expectedVersion: afterNc3.version,
+        notes: 'Yes, 4...Nc6 transposes cleanly to your Accelerated Dragon!',
+        notesStage: 'preliminary',
+        notesPly: 7,
+      },
+      'agent',
+    );
+    const entry1 = replyViaPly.noteEntries[replyViaPly.noteEntries.length - 1]!;
+    expect(entry1.position.fen).toBe(nxd4Fen);
+    expect(entry1.position.label).toBe('4. Nxd4');
+    expect(entry1.position.activeLine).toEqual({ id: 'nf3-line', step: 3 });
+
+    // 2) Revising preliminary notes with final `notes` (without notesPly/notesFen) preserves the anchor
+    const replyFinal = manager.setState(
+      'u1',
+      s.id,
+      {
+        expectedVersion: replyViaPly.version,
+        notes: 'Verified: 4...Nc6 5. Nc3 g6 lands directly in your Maroczy Bind.',
+        notesStage: 'final',
+      },
+      'agent',
+    );
+    const entryFinal = replyFinal.noteEntries[replyFinal.noteEntries.length - 1]!;
+    expect(entryFinal.position.fen).toBe(nxd4Fen);
+    expect(entryFinal.position.label).toBe('4. Nxd4');
+
+    // 3) Explicit replyToMessageId anchors directly to that message even after another user message
+    const afterMsg2 = manager.sendMessage(
+      'u1',
+      s.id,
+      { expectedVersion: replyFinal.version, text: 'What about 4. Qxd4?' },
+      'user',
+    );
+    const replyExplicit = manager.setState(
+      'u1',
+      s.id,
+      {
+        expectedVersion: afterMsg2.version,
+        replyToMessageId: msgId,
+        notes: 'Extra note about your earlier 4. Nxd4 question.',
+      },
+      'agent',
+    );
+    const entryExplicit = replyExplicit.noteEntries[replyExplicit.noteEntries.length - 1]!;
+    expect(entryExplicit.replyToMessageId).toBe(msgId);
+    expect(entryExplicit.position.fen).toBe(nxd4Fen);
+    expect(entryExplicit.position.label).toBe('4. Nxd4');
+    expect(entryExplicit.position.activeLine).toEqual({ id: 'nf3-line', step: 3 });
+
+    // 4) Explicit notesFen resolves to the matching message/sidebar line label instead of generic Move 4
+    const replyViaFen = manager.setState(
+      'u1',
+      s.id,
+      {
+        expectedVersion: replyExplicit.version,
+        notesFen: nxd4Fen,
+        appendNotes: 'One more nuance after 4. Nxd4.',
+      },
+      'agent',
+    );
+    const entryViaFen = replyViaFen.noteEntries[replyViaFen.noteEntries.length - 1]!;
+    expect(entryViaFen.position.fen).toBe(nxd4Fen);
+    expect(entryViaFen.position.label).toBe('4. Nxd4');
+    expect(entryViaFen.position.activeLine).toEqual({ id: 'nf3-line', step: 3 });
+  });
+
+  it('scopes quiz hints per step without spoiling future moves and auto-maps 1-to-1 top-level hints', () => {
+    const manager = new SessionManager();
+    const s = manager.create('u1');
+
+    // Explicit per-step hints on a 2-step quiz
+    const s2 = manager.setState(
+      'u1',
+      s.id,
+      {
+        expectedVersion: s.version,
+        quiz: {
+          prompt: 'Play the 2-move central sequence',
+          moves: ['d4', 'Nf6', 'c4'],
+          steps: [
+            {
+              answers: [{ san: 'c5', verdict: 'correct', reply: 'd5' }],
+              hints: ['Strike the center on the c-file.', 'Push c7-c5!'],
+            },
+            {
+              answers: [{ san: 'b5', verdict: 'correct' }],
+              hint: 'Launch the Benko wing gambit!',
+            },
+          ],
+        },
+      },
+      'agent',
+    );
+
+    expect(s2.quiz?.steps[0]?.hints).toEqual(['Strike the center on the c-file.', 'Push c7-c5!']);
+    expect(s2.quiz?.steps[0]?.hintsRevealed).toBe(0);
+    expect(s2.quiz?.steps[1]?.hints).toEqual(['Launch the Benko wing gambit!']);
+    expect(s2.quiz?.steps[1]?.hintsRevealed).toBe(0);
+
+    // Solve step 0 without using any hints
+    const s3 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s2.version, action: 'attempt', san: 'c5' },
+      'user',
+    );
+    expect(s3.quiz?.step).toBe(1);
+
+    // Ask for a hint on step 1 — reveals step 1's hint directly, leaving step 0 untouched
+    const s4 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s3.version, action: 'hint' },
+      'user',
+    );
+    expect(s4.quiz?.steps[0]?.hintsRevealed).toBe(0);
+    expect(s4.quiz?.steps[1]?.hintsRevealed).toBe(1);
+    expect(s4.quiz?.hintsRevealed).toBe(1);
+
+    // Asking for another hint on step 1 does NOT leak or exceed step 1's hints
+    const s5 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s4.version, action: 'hint' },
+      'user',
+    );
+    expect(s5.quiz?.steps[1]?.hintsRevealed).toBe(1);
+    expect(s5.quiz?.hintsRevealed).toBe(1);
+
+    // Reset clears per-step hintsRevealed too
+    const s6 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s5.version, action: 'reset' },
+      'user',
+    );
+    expect(s6.quiz?.hintsRevealed).toBe(0);
+    expect(s6.quiz?.steps[0]?.hintsRevealed).toBe(0);
+    expect(s6.quiz?.steps[1]?.hintsRevealed).toBe(0);
+
+    // Shorthand `solution` + top-level `hints` (1 per step) auto-maps 1-to-1 to steps
+    const s7 = manager.setState(
+      'u1',
+      s.id,
+      {
+        expectedVersion: s6.version,
+        quiz: {
+          prompt: 'Auto-mapped hints test',
+          moves: ['d4', 'Nf6', 'c4'],
+          solution: ['c5', 'd5', 'b5'],
+          hints: ['First move hint', 'Second move hint'],
+        },
+      },
+      'agent',
+    );
+    expect(s7.quiz?.steps[0]?.hints).toEqual(['First move hint']);
+    expect(s7.quiz?.steps[1]?.hints).toEqual(['Second move hint']);
+
+    // Clicking hint twice on step 0 cannot spoil step 1's hint
+    const s8 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s7.version, action: 'hint' },
+      'user',
+    );
+    const s9 = manager.quizAction(
+      'u1',
+      s.id,
+      { expectedVersion: s8.version, action: 'hint' },
+      'user',
+    );
+    expect(s9.quiz?.steps[0]?.hintsRevealed).toBe(1);
+    expect(s9.quiz?.steps[1]?.hintsRevealed).toBe(0);
+  });
+
+  it('persists, validates, and clears hidden contextLines without cluttering sidebar lines', () => {
+    const manager = new SessionManager();
+    const s = manager.create('u1', { title: 'Multi-opening debrief' });
+
+    const s2 = manager.setState(
+      'u1',
+      s.id,
+      {
+        expectedVersion: s.version,
+        contextLines: [
+          { id: 'benko-f3', moves: ['d4', 'Nf6', 'c4', 'c5', 'd5', 'b5', 'cxb5', 'a6', 'f3'] },
+          { startFen: CUSTOM_FEN, moves: ['Bb5', 'a6'] },
+        ],
+      },
+      'agent',
+    );
+    expect(s2.lines).toEqual([]);
+    expect(s2.contextLines).toHaveLength(2);
+    expect(s2.contextLines?.[0]).toMatchObject({
+      id: 'benko-f3',
+      basePly: 0,
+      moves: ['d4', 'Nf6', 'c4', 'c5', 'd5', 'b5', 'cxb5', 'a6', 'f3'],
+    });
+    expect(s2.contextLines?.[1]).toMatchObject({
+      id: 'ctx-2',
+      baseFen: CUSTOM_FEN,
+      basePly: 0,
+      moves: ['Bb5', 'a6'],
+    });
+
+    // Preserved across unrelated state updates
+    const s3 = manager.setState(
+      'u1',
+      s.id,
+      { expectedVersion: s2.version, notes: 'Debrief notes' },
+      'agent',
+    );
+    expect(s3.contextLines).toHaveLength(2);
+
+    // Rejects illegal moves and empty arrays
+    expect(() =>
+      manager.setState(
+        'u1',
+        s.id,
+        { expectedVersion: s3.version, contextLines: [{ moves: ['Qxh8'] }] },
+        'agent',
+      ),
+    ).toThrow(/Illegal move/);
+    expect(() =>
+      manager.setState(
+        'u1',
+        s.id,
+        { expectedVersion: s3.version, contextLines: [{ moves: [] }] },
+        'agent',
+      ),
+    ).toThrow(/at least one move/);
+
+    // Cleared explicitly via contextLines: null
+    const s4 = manager.setState(
+      'u1',
+      s.id,
+      { expectedVersion: s3.version, contextLines: null },
+      'agent',
+    );
+    expect(s4.contextLines).toBeUndefined();
+
+    // Playing from a section-anchored baseFen with atPly > prev.moves.length succeeds instead of 400
+    const s5 = manager.playMove(
+      'u1',
+      s.id,
+      {
+        expectedVersion: s4.version,
+        moves: ['Bb5', 'a6'],
+        branch: true,
+        atPly: 8,
+        baseFen: CUSTOM_FEN,
+      },
+      'user',
+    );
+    expect(s5.startFen).toBe(CUSTOM_FEN);
+    expect(s5.moves).toEqual(['Bb5', 'a6']);
   });
 });

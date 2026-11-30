@@ -99,6 +99,9 @@ export function shareStructure(prev: SessionState | null, next: SessionState): S
     anchor: reuse(prev.anchor, next.anchor),
     userMoves: reuse(prev.userMoves, next.userMoves),
     quiz: reuse(prev.quiz, next.quiz),
+    quizSet: reuse(prev.quizSet, next.quizSet),
+    quizContextLines: reuse(prev.quizContextLines, next.quizContextLines),
+    contextLines: reuse(prev.contextLines, next.contextLines),
   };
 }
 
@@ -191,6 +194,8 @@ export type SessionController = {
   quizHint: () => Promise<void>;
   quizReveal: () => Promise<void>;
   quizReset: () => Promise<void>;
+  quizNext: () => Promise<void>;
+  quizSelect: (index: number) => Promise<void>;
   quizDismiss: () => Promise<void>;
   retryMessage: (messageId: string) => Promise<void>;
   disconnectWebhook: () => Promise<void>;
@@ -839,6 +844,22 @@ export function useSession(): SessionController {
     [mutate],
   );
 
+  const quizNext = useCallback(
+    () =>
+      mutate(cur =>
+        sessionsApi.quizAction(cur.id, { expectedVersion: cur.version, action: 'next' }),
+      ),
+    [mutate],
+  );
+
+  const quizSelect = useCallback(
+    (index: number) =>
+      mutate(cur =>
+        sessionsApi.quizAction(cur.id, { expectedVersion: cur.version, action: 'select', index }),
+      ),
+    [mutate],
+  );
+
   const quizDismiss = useCallback(
     () =>
       mutate(cur =>
@@ -879,6 +900,8 @@ export function useSession(): SessionController {
     quizHint,
     quizReveal,
     quizReset,
+    quizNext,
+    quizSelect,
     quizDismiss,
     retryMessage,
     disconnectWebhook,
