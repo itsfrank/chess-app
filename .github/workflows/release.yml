@@ -2,7 +2,7 @@ name: Build & Publish
 
 on:
   push:
-    branches: [main, v2-frkgg]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
