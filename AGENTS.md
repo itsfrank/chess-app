@@ -6,6 +6,8 @@ On this machine, shared backend dependencies are under `~/.local/share/chess-app
 
 When the work is on `main`, commit to `main` and push to `origin/main` unless told otherwise. Do not create a branch first.
 
+Pushing to `main` does not deploy. chess.frk.gg runs the `release` branch: pushing to `release` publishes `ghcr.io/itsfrank/chess-app:latest` and deploys it within seconds. Only cut a release when the user asks, with a fast-forward: `git push origin main:release` (or `git push origin <sha>:release`).
+
 # Board screenshots (chat / mobile)
 
 When the user isn't running the app in a browser and wants a board image in chat, use `scripts/board-shot.ts` (never hand-write HTML/SVG). It outputs Retina PNG paths (default `.data/shots/`) that can be embedded directly with `![alt](/abs/path.png)`.

@@ -47,4 +47,18 @@ npm run dev
    docker compose pull && docker compose up -d
    ```
 
-   Pushes to `main` publish `ghcr.io/itsfrank/chess-app:latest` via `.github/workflows/release.yml` (Watchtower picks up updates automatically). Non-default branches publish `:<branch>` and `:<sha>`.
+   `docker-compose.yml` runs `:latest`, which only the `release` branch publishes.
+
+## Releasing
+
+Develop on `main`. Pushes to `main` run checks and publish a `:<sha>` image, but don't deploy. To release, fast-forward `release`:
+
+```bash
+git push origin main:release        # or: git push origin <sha>:release
+```
+
+`.github/workflows/release.yml` then publishes `:latest` and `:<sha>`, and its `deploy` job calls the HMAC-signed webhook `https://hooks.frk.gg/deploy/chess`. frk-server pulls and restarts `chess` within seconds. A systemd timer on frk-server re-runs the same pull about every 15 minutes as a backstop. The receiver, units and runbook live in the frkgg repo under `deploy/hooks/`.
+
+- The hook secret `FRK_DEPLOY_HOOK_SECRET` is stored in the GitHub Environment `production`, which only the `release` branch can use. Forks skip the deploy job, and fork pull requests never run this workflow.
+- A manual **Run workflow** on `release` redeploys; on `main` it only builds.
+- Roll back by reverting on `main` and releasing again. `release` only accepts fast-forwards.

@@ -1,8 +1,11 @@
 name: Build & Publish
 
+# main: checks + `:<sha>` image (no deploy).
+# release: checks + `:latest`/`:<sha>` images, then deploy to chess.frk.gg.
+# Cut a release with: git push origin main:release
 on:
   push:
-    branches: [main]
+    branches: [main, release]
   workflow_dispatch:
 
 permissions:
@@ -29,7 +32,14 @@ jobs:
   publish:
     needs: check
     runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.ref.outputs.release }}
     steps:
+      # Case-sensitive check (Actions expression `==` ignores case).
+      - id: ref
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == "refs/heads/release" ]]; then echo "release=true"; else echo "release=false"; fi >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -42,8 +52,7 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=ref,event=branch
+            type=raw,value=latest,enable=${{ steps.ref.outputs.release == 'true' }}
             type=sha,prefix=
       - uses: docker/build-push-action@v6
         with:
@@ -53,3 +62,32 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  deploy:
+    needs: publish
+    # Only the upstream repo's release branch deploys; forks skip this job.
+    if: needs.publish.outputs.release == 'true' && github.repository == 'itsfrank/chess-app'
+    # The hook secret lives in this Environment, restricted to the release branch.
+    environment: production
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger frk-server deploy
+        shell: bash
+        env:
+          FRK_DEPLOY_HOOK_SECRET: ${{ secrets.FRK_DEPLOY_HOOK_SECRET }}
+          BODY: '{"sha":"${{ github.sha }}"}'
+        run: |
+          set -euo pipefail
+          auth=$(python3 - <<'PY'
+          import hashlib, hmac, os, sys, time
+          key = os.environ.get("FRK_DEPLOY_HOOK_SECRET", "").encode()
+          if len(key) < 32:
+              sys.exit("FRK_DEPLOY_HOOK_SECRET is missing")
+          t = str(int(time.time()))
+          sig = hmac.new(key, f"{t}.".encode() + os.environ["BODY"].encode(), hashlib.sha256).hexdigest()
+          print(f"FRK-HMAC-SHA256 t={t}, s={sig}")
+          PY
+          )
+          curl -fsS --max-time 20 --retry 3 --retry-all-errors \
+            -H "Authorization: $auth" -H 'Content-Type: application/json' \
+            --data "$BODY" https://hooks.frk.gg/deploy/chess
