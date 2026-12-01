@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { Chess } from 'chess.js';
 import type { OpponentEngineKind, PlayerColor } from '../shared/protocol.ts';
 import { STANDARD_START_FEN } from '../shared/session.ts';
+import { openingPlayerColor, sparOpening, type SparOpening } from '../shared/spar-openings.ts';
 import {
   glicko2Update,
   INITIAL_SPAR_RATING,
@@ -125,6 +126,19 @@ function playerHasMoved(game: SparGame): boolean {
 }
 
 /**
+ * False when the bot was due to play its opening move and played something else: the game
+ * then no longer counts for the rating.
+ */
+function followsOpening(game: SparGame): boolean {
+  const opening = sparOpening(game.opening);
+  if (!opening) return true;
+  const botIndex = opening.line.length - 1;
+  if (game.moves.length <= botIndex) return true;
+  const onLine = game.moves.slice(0, botIndex).every((san, i) => opening.line[i] === san);
+  return !onLine || game.moves[botIndex] === opening.line[botIndex];
+}
+
+/**
  * The owner's spar games and ranked rating, stored per user at `<usersDir>/<userId>/spar.json`.
  * Without `usersDir` (tests) everything stays in memory.
  */
@@ -188,6 +202,17 @@ export class SparStore {
       }
     }
     if (decided(board)) throw new HttpError(400, 'The game is already over');
+    let opening: SparOpening | null = null;
+    if (input.opening !== undefined && input.opening !== null) {
+      opening = sparOpening(typeof input.opening === 'string' ? input.opening : null);
+      if (!opening) throw new HttpError(400, 'Unknown opening');
+      if (moves.length > 0 || board.fen() !== STANDARD_START_FEN) {
+        throw new HttpError(400, 'An opening needs a game from the initial position');
+      }
+      if (colorChoice !== 'alternate' && colorChoice !== openingPlayerColor(opening)) {
+        throw new HttpError(400, `Against ${opening.name} you play ${openingPlayerColor(opening)}`);
+      }
+    }
 
     // Work on a copy so a request that fails halfway changes nothing.
     const file = structuredClone(this.load(userId));
@@ -219,9 +244,12 @@ export class SparStore {
       rated: ranked,
       ...(engine === 'fallback' ? { lichessExplorer: input.lichessExplorer === true } : {}),
       status: 'playing',
-      playerColor: resolveSparColor(colorChoice, rating.lastRankedColor),
+      playerColor: opening
+        ? openingPlayerColor(opening)
+        : resolveSparColor(colorChoice, rating.lastRankedColor),
       botElo,
       engines: [engine],
+      ...(opening ? { opening: opening.id } : {}),
       fogOfWar: ranked ? true : input.fogOfWar !== false,
       sessionId: input.sessionId.trim().slice(0, 64),
       startFen,
@@ -279,6 +307,7 @@ export class SparStore {
         ...sans.slice(common).map(() => at),
       ];
       game.moves = sans;
+      if (!followsOpening(game)) game.rated = false;
       const over = decided(board);
       if (over) this.finish(file, game, over.result, over.termination);
     }

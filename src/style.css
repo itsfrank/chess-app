@@ -3927,3 +3927,31 @@ main.is-resizing .sidebar-resizer::after {
   color: var(--gold);
   background: #ffffff0d;
 }
+.spar-opening-select {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--line-strong);
+  background: #ffffff05;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.spar-opening-select:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.spar-opening-select option,
+.spar-opening-select optgroup {
+  background: #1b1814;
+  color: var(--ink);
+}
+.spar-opening-note {
+  margin-top: 2px;
+}
+.spar-segmented button:disabled {
+  cursor: default;
+}
+.spar-segmented button:disabled:not([aria-pressed='true']) {
+  opacity: 0.45;
+}

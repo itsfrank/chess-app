@@ -1,9 +1,16 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Chess } from 'chess.js';
 import { describe, expect, it } from 'vitest';
 import { STANDARD_START_FEN } from '../shared/session.ts';
 import { glicko2Update, rankedBotElo, resolveSparColor } from '../shared/spar.ts';
+import {
+  openingMove,
+  openingReached,
+  SPAR_OPENINGS,
+  sparOpening,
+} from '../shared/spar-openings.ts';
 import { SparStore } from './spar.ts';
 
 const FOOLS_MATE = ['f3', 'e5', 'g4', 'Qh4#'];
@@ -46,6 +53,33 @@ describe('ranked helpers', () => {
     expect(resolveSparColor('alternate', null)).toBe('white');
     expect(resolveSparColor('alternate', 'white')).toBe('black');
     expect(resolveSparColor('black', 'black')).toBe('black');
+  });
+});
+
+describe('spar openings', () => {
+  it('lists five real first moves per bot colour, all legal', () => {
+    for (const color of ['white', 'black'] as const) {
+      const ids = SPAR_OPENINGS.filter(o => o.botColor === color);
+      expect(ids.length).toBeGreaterThanOrEqual(5);
+    }
+    for (const opening of SPAR_OPENINGS) {
+      const board = new Chess();
+      for (const san of opening.line) expect(board.move(san).san).toBe(san);
+      expect(opening.line.length).toBe(opening.botColor === 'white' ? 1 : 2);
+    }
+  });
+
+  it('forces the bot’s move only while the game follows the line', () => {
+    const d4 = sparOpening('d4');
+    const sicilian = sparOpening('e4-c5');
+    expect(openingMove(d4, STANDARD_START_FEN, [])).toBe('d4');
+    expect(openingMove(d4, STANDARD_START_FEN, ['d4', 'Nf6'])).toBeNull();
+    expect(openingMove(sicilian, STANDARD_START_FEN, ['e4'])).toBe('c5');
+    expect(openingMove(sicilian, STANDARD_START_FEN, ['d4'])).toBeNull();
+    expect(openingMove(sicilian, STANDARD_START_FEN, [])).toBeNull();
+    expect(openingMove(d4, '8/8/8/4k3/8/8/4K3/8 w - - 0 1', [])).toBeNull();
+    expect(openingReached(sicilian!, ['e4', 'c5', 'Nf3'])).toBe(true);
+    expect(openingReached(sicilian!, ['d4', 'c5'])).toBe(false);
   });
 });
 
@@ -203,5 +237,70 @@ describe('SparStore', () => {
         engine: 'maia3',
       }),
     ).toThrow(/initial position/);
+  });
+
+  it('records a ranked game against a chosen opening in the same pool', () => {
+    const s = store();
+    const { game } = s.start('owner', {
+      mode: 'ranked',
+      playerColor: 'alternate',
+      sessionId: 's1',
+      engine: 'maia3',
+      opening: 'd4',
+    });
+    expect(game).toMatchObject({ opening: 'd4', playerColor: 'black', pool: 'maia3', rated: true });
+    s.update('owner', game!.id, { moves: ['d4'] });
+    s.update('owner', game!.id, { moves: ['d4', 'Nf6', 'c4'], engine: 'maia3' });
+    const { game: done, ratings } = s.update('owner', game!.id, { action: 'resign' });
+    expect(done).toMatchObject({ rated: true, result: '1-0' });
+    expect(ratings.maia3.games).toBe(1);
+  });
+
+  it('rejects an opening that clashes with the colour or the start', () => {
+    const s = store();
+    const base = { mode: 'ranked', sessionId: 's1', engine: 'maia3' } as const;
+    expect(() => s.start('owner', { ...base, playerColor: 'white', opening: 'd4' })).toThrow(
+      /you play black/,
+    );
+    expect(() => s.start('owner', { ...base, playerColor: 'white', opening: 'h4' })).toThrow(
+      /Unknown opening/,
+    );
+    expect(() =>
+      s.start('owner', {
+        mode: 'casual',
+        botElo: 1500,
+        playerColor: 'white',
+        sessionId: 's1',
+        engine: 'maia3',
+        moves: ['e4'],
+        opening: 'e4-c5',
+      }),
+    ).toThrow(/initial position/);
+  });
+
+  it('unrates a ranked game whose bot skipped its opening move', () => {
+    const s = store();
+    const { game } = s.start('owner', {
+      mode: 'ranked',
+      playerColor: 'white',
+      sessionId: 's1',
+      engine: 'maia3',
+      opening: 'e4-c5',
+    });
+    s.update('owner', game!.id, { moves: ['e4', 'e5'] });
+    expect(s.active('owner', 's1')!.rated).toBe(false);
+  });
+
+  it('keeps a game rated when the player leaves the line first', () => {
+    const s = store();
+    const { game } = s.start('owner', {
+      mode: 'ranked',
+      playerColor: 'white',
+      sessionId: 's1',
+      engine: 'maia3',
+      opening: 'e4-c5',
+    });
+    s.update('owner', game!.id, { moves: ['d4', 'd5'], engine: 'maia3' });
+    expect(s.active('owner', 's1')!.rated).toBe(true);
   });
 });

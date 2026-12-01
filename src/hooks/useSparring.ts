@@ -8,6 +8,7 @@ import {
 } from '../../shared/protocol';
 import type { SessionState } from '../../shared/session';
 import type { SparGame, SparMode, SparRatings, SparUpdateResponse } from '../../shared/spar';
+import { openingMove, sparOpening } from '../../shared/spar-openings';
 import { fetchOpponentStatus, requestOpponentMove, sparApi } from '../api';
 import { chooseFallbackOpponentMove } from '../sparring';
 
@@ -25,6 +26,10 @@ export type ActiveSpar = {
   fogOfWar: boolean;
   startPly: number;
   engineUsed: OpponentEngineKind;
+  /** The bot's latest move was its opening's book move, not an engine's. */
+  bookMoveLast: boolean;
+  /** The `SPAR_OPENINGS` id the bot opens with, if any. */
+  opening: string | null;
   /** The player resigned (the board itself is not game over). */
   resigned: boolean;
   /** The server record (owner only); null when the game is not being recorded. */
@@ -41,6 +46,8 @@ export type SparStartOptions = {
   /** The session's moves when the spar begins (all before `startPly`). */
   moves: readonly string[];
   startPly: number;
+  /** A `SPAR_OPENINGS` id for the bot to open with (games from the initial position only). */
+  opening: string | null;
 };
 
 function readSavedSparElo(): OpponentElo {
@@ -153,6 +160,7 @@ export function useSparring(options: {
   const shownFen = shownGame.fen();
   const activeElo = active?.elo ?? defaultElo;
   const activePlayerColor = active?.playerColor ?? 'white';
+  const activeOpening = active?.opening ?? null;
 
   useEffect(() => {
     if (!isOpponentTurn || !state) return;
@@ -165,8 +173,11 @@ export function useSparring(options: {
       setError(null);
       try {
         const moves = movesKey ? movesKey.split(' ') : [];
-        let reply;
-        if (maiaAvailable) {
+        const book = openingMove(sparOpening(activeOpening), startFen, moves);
+        let reply: { san: string; engine: OpponentEngineKind | 'book' };
+        if (book) {
+          reply = { san: book, engine: 'book' };
+        } else if (maiaAvailable) {
           try {
             reply = await requestOpponentMove(
               {
@@ -219,7 +230,13 @@ export function useSparring(options: {
           });
         }
         if (cancelled || controller.signal.aborted) return;
-        setStored(prev => (prev ? { ...prev, engineUsed: reply.engine } : prev));
+        setStored(prev =>
+          prev
+            ? reply.engine === 'book'
+              ? { ...prev, bookMoveLast: true }
+              : { ...prev, engineUsed: reply.engine, bookMoveLast: false }
+            : prev,
+        );
         await onOpponentMoveRef.current(reply.san);
       } catch (caught) {
         if (!cancelled && !controller.signal.aborted) {
@@ -244,6 +261,7 @@ export function useSparring(options: {
     shownFen,
     activePlayerColor,
     activeElo,
+    activeOpening,
     maiaAvailable,
     lichessToken,
     attempt,
@@ -291,7 +309,7 @@ export function useSparring(options: {
   const storedPlaying = stored?.status === 'playing';
   const sessionMatches = !!stored && !!state && stored.sessionId === state.id;
   const botMovedLast = !!state && !!stored && state.turn === stored.playerColor;
-  const engineUsed = stored?.engineUsed ?? 'maia3';
+  const engineUsed = stored?.bookMoveLast ? null : (stored?.engineUsed ?? 'maia3');
   useEffect(() => {
     if (!recordId || !storedPlaying || !sessionMatches) return;
     const key = `${recordId}|${startFen}|${movesKey}`;
@@ -300,7 +318,7 @@ export function useSparring(options: {
     const moves = movesKey ? movesKey.split(' ') : [];
     void writeRecord(recordId, {
       moves,
-      ...(botMovedLast && moves.length > 0 ? { engine: engineUsed } : {}),
+      ...(botMovedLast && moves.length > 0 && engineUsed ? { engine: engineUsed } : {}),
     });
   }, [
     recordId,
@@ -342,6 +360,8 @@ export function useSparring(options: {
                 fogOfWar: game.fogOfWar,
                 startPly: game.startPly,
                 engineUsed: game.engines.at(-1) ?? 'maia3',
+                bookMoveLast: false,
+                opening: game.opening ?? null,
                 resigned: false,
                 record: game,
               },
@@ -370,6 +390,7 @@ export function useSparring(options: {
             startPly: cfg.startPly,
             engine,
             ...(engine === 'fallback' ? { lichessExplorer: !!lichessToken.trim() } : {}),
+            ...(cfg.opening ? { opening: cfg.opening } : {}),
           });
           game = response.game;
           setRatings(response.ratings);
@@ -404,6 +425,8 @@ export function useSparring(options: {
         fogOfWar: game?.fogOfWar ?? cfg.fogOfWar,
         startPly: cfg.startPly,
         engineUsed: engine,
+        bookMoveLast: false,
+        opening: game ? (game.opening ?? null) : cfg.opening,
         resigned: false,
         record: game,
       });

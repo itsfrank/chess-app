@@ -12,6 +12,7 @@ import {
   type SparGamesResponse,
   type SparTermination,
 } from '../../shared/spar';
+import { openingReached, sparOpening } from '../../shared/spar-openings';
 import { sparApi } from '../api';
 import { formatSparRating } from './SparControls';
 
@@ -29,6 +30,15 @@ const ENDINGS: Record<SparTermination, string> = {
 };
 
 const botName = (game: SparGame) => sparBotName(botOf(game), game.botElo);
+
+/** "vs 1. d4", or "1. e4 c5 (Sicilian) not reached" when the player left the line first. */
+function openingDetail(game: SparGame): string | null {
+  const opening = sparOpening(game.opening);
+  if (!opening) return null;
+  return openingReached(opening, game.moves) || game.moves.length < opening.line.length
+    ? `vs ${opening.name}`
+    : `${opening.name} not reached`;
+}
 
 /** PGN of the whole recorded line (with SetUp/FEN headers for a custom start). */
 export function sparGamePgn(game: SparGame): string {
@@ -148,13 +158,14 @@ export function SparGamesTab({
             const delta = ratingDelta(game);
             const details = [
               game.playerColor,
+              openingDetail(game),
               botOf(game) === 'fallback'
                 ? game.lichessExplorer === false
                   ? 'fallback bot, no Lichess book'
                   : 'fallback bot'
                 : null,
               game.startPly > 0 ? `from move ${Math.floor(game.startPly / 2) + 1}` : null,
-              `${Math.ceil(played / 2)} moves`,
+              `${Math.ceil(played / 2)} move${Math.ceil(played / 2) === 1 ? '' : 's'}`,
               game.status === 'playing'
                 ? 'in progress'
                 : game.termination

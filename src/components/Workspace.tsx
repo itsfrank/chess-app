@@ -984,6 +984,7 @@ export function Workspace() {
         startFen: STANDARD_START_FEN,
         moves: [],
         startPly: 0,
+        opening: opts.opening,
       });
       return;
     }
@@ -1055,6 +1056,8 @@ export function Workspace() {
       startFen,
       moves: startMoves,
       startPly: startMoves.length,
+      // The bot's opening only applies to a game from the initial position.
+      opening: startFen === STANDARD_START_FEN && startMoves.length === 0 ? opts.opening : null,
     });
   };
 
@@ -1789,6 +1792,7 @@ export function Workspace() {
                   defaultColor={state?.orientation ?? 'white'}
                   defaultElo={spar.defaultElo}
                   positionLabel={currentPositionLabel}
+                  atInitialPosition={shownFen === STANDARD_START_FEN}
                   maiaAvailable={spar.maiaAvailable}
                   isActive={!!spar.active}
                   disabled={!state || !connected || (!!result && !isOwner)}

@@ -9,11 +9,14 @@ import {
   type SparRating,
   type SparRatings,
 } from '../../shared/spar';
+import { openingPlayerColor, SPAR_OPENINGS, sparOpening } from '../../shared/spar-openings';
 import type { ActiveSpar } from '../hooks/useSparring';
 import { Icon } from './Icon';
 
 const MODE_STORAGE_KEY = 'chess-app.sparMode';
 const RANKED_COLOR_STORAGE_KEY = 'chess-app.sparRankedColor';
+const OPENING_STORAGE_KEY = 'chess-app.sparOpening';
+const OPENING_IDS = ['', ...SPAR_OPENINGS.map(opening => opening.id)];
 
 function readStored<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {
@@ -39,6 +42,8 @@ export type SparStartChoice = {
   /** Casual: the chosen rating. Ranked: the server sets it from your rating. */
   elo: number;
   fogOfWar: boolean;
+  /** A `SPAR_OPENINGS` id the bot opens with; only for games from the initial position. */
+  opening: string | null;
 };
 
 /** "1540 ±80" with a provisional marker while the rating is still settling. */
@@ -54,6 +59,7 @@ export function SparMenuButton({
   defaultColor,
   defaultElo,
   positionLabel,
+  atInitialPosition,
   maiaAvailable,
   isActive,
   disabled,
@@ -66,6 +72,8 @@ export function SparMenuButton({
   defaultColor: PlayerColor;
   defaultElo: OpponentElo;
   positionLabel: string;
+  /** A casual game would start from the initial position, so the bot can be given an opening. */
+  atInitialPosition: boolean;
   maiaAvailable: boolean | null;
   isActive: boolean;
   disabled: boolean;
@@ -92,6 +100,9 @@ export function SparMenuButton({
   );
   const [elo, setElo] = useState<OpponentElo>(defaultElo);
   const [fogOfWar, setFogOfWar] = useState(true);
+  const [openingId, setOpeningId] = useState(() =>
+    readStored(OPENING_STORAGE_KEY, OPENING_IDS, ''),
+  );
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState('');
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -131,6 +142,14 @@ export function SparMenuButton({
     setMode(next);
     writeStored(MODE_STORAGE_KEY, next);
   };
+  // Ranked games always start from move 1; casual ones only when the board is there.
+  const openingAllowed = ranked || atInitialPosition;
+  const opening = openingAllowed ? sparOpening(openingId) : null;
+  const forcedColor = opening ? openingPlayerColor(opening) : null;
+  const chooseOpening = (id: string) => {
+    setOpeningId(id);
+    writeStored(OPENING_STORAGE_KEY, id);
+  };
   const chooseRankedColor = (next: SparColorChoice) => {
     setRankedColor(next);
     writeStored(RANKED_COLOR_STORAGE_KEY, next);
@@ -144,11 +163,19 @@ export function SparMenuButton({
         ranked
           ? {
               mode: 'ranked',
-              playerColor: resolveSparColor(rankedColor, rating?.lastRankedColor ?? null),
+              playerColor:
+                forcedColor ?? resolveSparColor(rankedColor, rating?.lastRankedColor ?? null),
               elo: rating?.nextBotElo ?? 1500,
               fogOfWar: true,
+              opening: opening?.id ?? null,
             }
-          : { mode: 'casual', playerColor, elo, fogOfWar },
+          : {
+              mode: 'casual',
+              playerColor: forcedColor ?? playerColor,
+              elo,
+              fogOfWar,
+              opening: opening?.id ?? null,
+            },
       );
       setOpen(false);
     } catch (caught) {
@@ -157,6 +184,47 @@ export function SparMenuButton({
       setStarting(false);
     }
   };
+
+  const openingField = (
+    <div className="spar-field">
+      <label className="label" htmlFor="spar-opening">
+        Bot opens with
+      </label>
+      <select
+        id="spar-opening"
+        className="spar-opening-select"
+        value={openingAllowed ? openingId : ''}
+        disabled={!openingAllowed}
+        title={openingAllowed ? undefined : 'Only for a game from the starting position'}
+        onChange={event => chooseOpening(event.target.value)}
+      >
+        <option value="">Its own choice</option>
+        {(['white', 'black'] as const).map(botColor => (
+          <optgroup
+            key={botColor}
+            label={
+              botColor === 'white'
+                ? 'Bot plays White · you’re Black'
+                : 'Bot plays Black · you’re White'
+            }
+          >
+            {SPAR_OPENINGS.filter(o => o.botColor === botColor).map(o => (
+              <option key={o.id} value={o.id}>
+                {o.name}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+      {opening && (
+        <p className="spar-popover-note spar-opening-note">
+          {opening.botColor === 'white'
+            ? `You play Black. The bot opens 1. ${opening.line[0]}, then plays its own moves.`
+            : `You play White. If you open 1. ${opening.line[0]}, the bot answers 1…${opening.line[1]}; open with anything else and it picks its own reply.`}
+        </p>
+      )}
+    </div>
+  );
 
   return (
     <div className="spar-menu-wrap" ref={wrapRef}>
@@ -217,6 +285,7 @@ export function SparMenuButton({
                     : ''}
                 </span>
               </div>
+              {openingField}
               <div className="spar-field">
                 <span className="label">Play as</span>
                 <div className="spar-segmented" role="group" aria-label="Play as">
@@ -224,7 +293,8 @@ export function SparMenuButton({
                     <button
                       key={choice}
                       type="button"
-                      aria-pressed={rankedColor === choice}
+                      disabled={!!forcedColor}
+                      aria-pressed={forcedColor ? forcedColor === choice : rankedColor === choice}
                       onClick={() => chooseRankedColor(choice)}
                     >
                       {choice === 'white' ? 'White' : choice === 'black' ? 'Black' : 'Alternate'}
@@ -240,19 +310,22 @@ export function SparMenuButton({
                 coach.
               </p>
 
+              {openingField}
               <div className="spar-field">
                 <span className="label">Play as</span>
                 <div className="spar-segmented" role="group" aria-label="Play as">
                   <button
                     type="button"
-                    aria-pressed={playerColor === 'white'}
+                    disabled={!!forcedColor}
+                    aria-pressed={(forcedColor ?? playerColor) === 'white'}
                     onClick={() => setPlayerColor('white')}
                   >
                     White
                   </button>
                   <button
                     type="button"
-                    aria-pressed={playerColor === 'black'}
+                    disabled={!!forcedColor}
+                    aria-pressed={(forcedColor ?? playerColor) === 'black'}
                     onClick={() => setPlayerColor('black')}
                   >
                     Black

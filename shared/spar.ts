@@ -41,6 +41,8 @@ export type SparGame = {
   botElo: number;
   /** The bot the game started with, then any other engine that played a move for it. */
   engines: OpponentEngineKind[];
+  /** The `SPAR_OPENINGS` id the bot was told to open with; its book move isn't an engine's. */
+  opening?: string;
   fogOfWar: boolean;
   sessionId: string;
   /** Start of the whole move list, which includes any moves before the spar began. */
@@ -92,12 +94,17 @@ export type SparStartRequest = {
   engine: OpponentEngineKind;
   /** Fallback bot only: whether a Lichess token lets it play book moves from real games. */
   lichessExplorer?: boolean;
+  /**
+   * A `SPAR_OPENINGS` id for the bot to open with. Needs the initial position with no moves,
+   * and sets the player's colour ("alternate" resolves to it).
+   */
+  opening?: string;
 };
 
 export type SparUpdateRequest = {
   /** The whole move list so far (prefix included); new moves are timestamped on arrival. */
   moves?: string[];
-  /** The engine that played the bot's latest move. */
+  /** The engine that played the bot's latest move (omitted for the opening's book move). */
   engine?: OpponentEngineKind;
   action?: 'resign' | 'end' | 'pause';
 };
