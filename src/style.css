@@ -219,10 +219,11 @@ button:disabled {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.player .eval-toggle {
+.board-toolbar .eval-toggle {
   display: inline-grid;
   place-items: center;
   height: 26px;
+  padding: 0;
   flex-shrink: 0;
   border-radius: 5px;
   color: var(--muted);
@@ -231,7 +232,7 @@ button:disabled {
     color 0.14s,
     background-color 0.14s;
 }
-.player .eval-toggle:hover {
+.board-toolbar .eval-toggle:hover {
   color: var(--ink);
   background: #ffffff0e;
 }

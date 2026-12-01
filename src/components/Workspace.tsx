@@ -1310,7 +1310,7 @@ export function Workspace() {
           : spar.active && spar.active.status === 'playing'
             ? spar.thinking
               ? `${spar.active.engineUsed === 'maia3' ? 'Maia3' : 'Opponent'} is thinking…`
-              : `Your turn · vs ${spar.active.engineUsed === 'maia3' ? 'Maia3' : 'Opponent'} ${spar.active.elo}`
+              : 'Your turn'
             : annotateMode
               ? 'Annotate · click square to highlight, or two squares for an arrow'
               : describeTurn(shownGame, result, state?.interactive ?? true);
@@ -1676,18 +1676,6 @@ export function Workspace() {
             />
 
             <div className="player">
-              <button
-                type="button"
-                className="eval-toggle"
-                aria-expanded={!evalCollapsed}
-                aria-label={evalCollapsed ? 'Show evaluation bar' : 'Hide evaluation bar'}
-                title={evalCollapsed ? 'Show evaluation bar' : 'Hide evaluation bar'}
-                onClick={toggleEvalCollapsed}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d={evalCollapsed ? 'm9 5 7 7-7 7' : 'm15 5-7 7 7 7'} />
-                </svg>
-              </button>
               {seat(flipped ? 'black' : 'white')}
               <strong className="game-status" role="status">
                 {statusText}
@@ -1753,12 +1741,26 @@ export function Workspace() {
             )}
 
             <div className="board-toolbar">
-              <HistoryNavigation
-                moves={navMoves}
-                ply={navPly}
-                onSelect={handleSelectNav}
-                endLabel={activeLine || activeProseLine ? 'End of line' : 'Latest move'}
-              />
+              <div className="board-nav-group">
+                <button
+                  type="button"
+                  className="eval-toggle"
+                  aria-expanded={!evalCollapsed}
+                  aria-label={evalCollapsed ? 'Show evaluation bar' : 'Hide evaluation bar'}
+                  title={evalCollapsed ? 'Show evaluation bar' : 'Hide evaluation bar'}
+                  onClick={toggleEvalCollapsed}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d={evalCollapsed ? 'm9 5 7 7-7 7' : 'm15 5-7 7 7 7'} />
+                  </svg>
+                </button>
+                <HistoryNavigation
+                  moves={navMoves}
+                  ply={navPly}
+                  onSelect={handleSelectNav}
+                  endLabel={activeLine || activeProseLine ? 'End of line' : 'Latest move'}
+                />
+              </div>
               <div className="controls">
                 {spar.active?.status !== 'playing' && (
                   <button disabled={!canUndo} onClick={handleUndo}>

@@ -112,18 +112,24 @@ main.eval-collapsed .eval-bar {
 main.eval-collapsed .board-and-eval {
   gap: 0;
 }
-.player:has(> .eval-toggle) {
+/* The toggle sits in the gutter beside the move navigation, or before it when collapsed. */
+.board-nav-group {
   position: relative;
+  display: flex;
+  align-items: center;
 }
-.player > .eval-toggle {
+.board-nav-group > .eval-toggle {
   position: absolute;
+  top: 50%;
   left: calc(-1 * var(--gutter));
   width: 26px;
+  transform: translateY(-50%);
 }
-main.eval-collapsed .player > .eval-toggle {
+main.eval-collapsed .board-nav-group > .eval-toggle {
   position: static;
-  width: 22px;
-  margin-right: -4px;
+  width: 24px;
+  margin-right: 2px;
+  transform: none;
 }
 .board-wrap {
   width: var(--board);
