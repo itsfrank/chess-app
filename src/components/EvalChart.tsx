@@ -39,6 +39,8 @@ export function EvalChart({
   const clipId = useId();
   const [width, setWidth] = useState(520);
   const [hoveredPly, setHoveredPly] = useState<number | null>(null);
+  // The chart div only exists once there are points (and no fog), so measure when it appears.
+  const drawn = points.length >= 2 && !fogReason;
 
   useEffect(() => {
     const node = wrapRef.current;
@@ -52,7 +54,7 @@ export function EvalChart({
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [drawn]);
 
   if (points.length < 2) return null;
 
