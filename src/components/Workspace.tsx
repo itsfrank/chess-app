@@ -1617,11 +1617,11 @@ export function Workspace() {
               badge={moveBadge}
               annotateMode={annotateMode}
               resizeHandle={boardGrip}
-              onToggleArrow={(from, to) => void session.toggleUserArrow(from, to)}
-              onToggleHighlight={sq => void session.toggleUserHighlight(sq)}
+              onToggleArrow={(from, to) => void session.toggleUserArrow(from, to, shownFen)}
+              onToggleHighlight={sq => void session.toggleUserHighlight(sq, shownFen)}
               onClearUserAnnotations={() => {
                 setPinnedMention(null);
-                if (hasUserMarks) void session.clearUserAnnotations();
+                if (hasUserMarks) void session.clearUserAnnotations(shownFen);
               }}
               evalBar={<EvalBar score={evalBarScore} flipped={flipped} masked={fogOfWar} />}
             />
@@ -2010,7 +2010,10 @@ export function Workspace() {
                     <div className="agent-section-head">
                       <h3 className="label">Annotations</h3>
                       {hasUserMarks && (
-                        <button type="button" onClick={() => void session.clearUserAnnotations()}>
+                        <button
+                          type="button"
+                          onClick={() => void session.clearUserAnnotations(shownFen)}
+                        >
                           Clear yours
                         </button>
                       )}

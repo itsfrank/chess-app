@@ -180,9 +180,13 @@ export type SessionController = {
   undo: () => Promise<void>;
   resetToAnchor: () => Promise<void>;
   flip: () => Promise<void>;
-  toggleUserArrow: (from: Square, to: Square, color?: string) => Promise<void>;
-  toggleUserHighlight: (square: Square, color?: string) => Promise<void>;
-  clearUserAnnotations: () => Promise<void>;
+  /**
+   * User-mark helpers take the FEN the board is showing, which differs from the server's
+   * `shownFen` while a client-only preview (e.g. a line clicked in chat) is open.
+   */
+  toggleUserArrow: (from: Square, to: Square, fen?: string) => Promise<void>;
+  toggleUserHighlight: (square: Square, fen?: string) => Promise<void>;
+  clearUserAnnotations: (fen?: string) => Promise<void>;
   sendMessage: (
     text: string,
     options?: {
@@ -723,20 +727,20 @@ export function useSession(): SessionController {
   );
 
   const toggleUserArrow = useCallback(
-    (from: Square, to: Square, color: string = annotationPalette.green) =>
+    (from: Square, to: Square, fen?: string) =>
       mutate(cur => {
-        const existing =
-          cur.annotations.user.fen === cur.shownFen ? cur.annotations.user.arrows : [];
-        const highlights: SessionHighlightInput[] =
-          cur.annotations.user.fen === cur.shownFen ? cur.annotations.user.highlights : [];
+        const targetFen = fen ?? cur.shownFen;
+        const same = cur.annotations.user.fen === targetFen;
+        const existing = same ? cur.annotations.user.arrows : [];
+        const highlights: SessionHighlightInput[] = same ? cur.annotations.user.highlights : [];
         const match = existing.findIndex(a => a.from === from && a.to === to);
         const nextArrows: SessionArrowInput[] =
           match >= 0
             ? existing.filter((_, idx) => idx !== match)
-            : [...existing, { id: `user-${from}-${to}`, from, to, color }];
+            : [...existing, { id: `user-${from}-${to}`, from, to, color: annotationPalette.green }];
         return sessionsApi.setState(cur.id, {
           expectedVersion: cur.version,
-          arrowsFen: cur.shownFen,
+          arrowsFen: targetFen,
           arrows: nextArrows,
           highlights,
           annotationScope: 'mine',
@@ -746,20 +750,20 @@ export function useSession(): SessionController {
   );
 
   const toggleUserHighlight = useCallback(
-    (square: Square, color: string = annotationPalette.yellow) =>
+    (square: Square, fen?: string) =>
       mutate(cur => {
-        const arrows: SessionArrowInput[] =
-          cur.annotations.user.fen === cur.shownFen ? cur.annotations.user.arrows : [];
-        const existing =
-          cur.annotations.user.fen === cur.shownFen ? cur.annotations.user.highlights : [];
+        const targetFen = fen ?? cur.shownFen;
+        const same = cur.annotations.user.fen === targetFen;
+        const arrows: SessionArrowInput[] = same ? cur.annotations.user.arrows : [];
+        const existing = same ? cur.annotations.user.highlights : [];
         const match = existing.findIndex(h => h.square === square);
         const nextHighlights: SessionHighlightInput[] =
           match >= 0
             ? existing.filter((_, idx) => idx !== match)
-            : [...existing, { square, color }];
+            : [...existing, { square, color: annotationPalette.yellow }];
         return sessionsApi.setState(cur.id, {
           expectedVersion: cur.version,
-          arrowsFen: cur.shownFen,
+          arrowsFen: targetFen,
           arrows,
           highlights: nextHighlights,
           annotationScope: 'mine',
@@ -769,11 +773,11 @@ export function useSession(): SessionController {
   );
 
   const clearUserAnnotations = useCallback(
-    () =>
+    (fen?: string) =>
       mutate(cur =>
         sessionsApi.setState(cur.id, {
           expectedVersion: cur.version,
-          arrowsFen: cur.shownFen,
+          arrowsFen: fen ?? cur.shownFen,
           arrows: [],
           highlights: [],
           annotationScope: 'mine',
