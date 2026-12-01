@@ -1963,6 +1963,35 @@ button.finding-eval {
 .agent-line-title:hover {
   color: var(--gold);
 }
+.line-base {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 0.14s,
+    background-color 0.14s;
+}
+.line-base:hover,
+.line-base:focus-visible {
+  color: var(--gold);
+  background: #d9c48a14;
+}
+.line-base.is-synced {
+  color: var(--soft);
+  background: none;
+  cursor: default;
+}
 .agent-line-note {
   font-size: 15.5px;
   line-height: 1.45;

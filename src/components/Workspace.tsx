@@ -526,6 +526,22 @@ export function Workspace() {
   const startFen = state?.startFen;
   const movesKey = state ? state.moves.join(' ') : '';
   const stableMoves = useMemo(() => (movesKey ? movesKey.split(' ') : NO_MOVES), [movesKey]);
+  // Position at every mainline ply, so each line card can tell whether the board is on the way to it.
+  const mainlineKeys = useMemo(() => {
+    const keys: string[] = [];
+    try {
+      const game = new Chess(startFen ?? STANDARD_START_FEN);
+      keys.push(positionKey(game.fen()));
+      for (const san of stableMoves) {
+        game.move(san);
+        keys.push(positionKey(game.fen()));
+      }
+    } catch {
+      // A mainline that no longer replays leaves the keys short; lines past that point don't preview.
+    }
+    return keys;
+  }, [startFen, stableMoves]);
+  const shownKey = positionKey(shownFen);
   const contextLinesSource: ProseContextLine[] = [];
   if (state?.lines.length) {
     for (const l of state.lines) {
@@ -2072,6 +2088,7 @@ export function Workspace() {
                           activeStep={
                             state.activeLine?.id === line.id ? state.activeLine.step : null
                           }
+                          leadUpPly={leadUpPly(line, mainlineKeys, shownKey)}
                           onSelectStep={handleSelectLineStep}
                         />
                       ))}
@@ -2394,6 +2411,11 @@ const LineCard = memo(function LineCard(props: {
   onTogglePinMention: (id: string, preview: MentionPreview) => void;
   onExploreLine: (label: string, target: ProseExploreTarget) => void;
   activeStep: number | null;
+  /**
+   * The mainline ply the board is on when that ply is on the way to this line's start, the start
+   * itself included (`line.basePly`); null when the board is anywhere else.
+   */
+  leadUpPly: number | null;
   onSelectStep: (lineId: string, step: number) => void;
 }) {
   const {
@@ -2407,9 +2429,24 @@ const LineCard = memo(function LineCard(props: {
     onTogglePinMention,
     onExploreLine,
     activeStep,
+    leadUpPly,
     onSelectStep,
   } = props;
   const isActive = activeStep !== null;
+  const atBase = leadUpPly === line.basePly;
+  // Preview arrows are drawn on the shown position, so they need a path from it: the board is
+  // stepping through this line, at its start, or on the mainline moves that lead to its start.
+  const canPreview = isActive || leadUpPly !== null;
+  const baseMove = line.basePly > 0 ? moves[line.basePly - 1] : undefined;
+  const baseLabel =
+    line.baseLabel ??
+    (baseMove
+      ? formatMoveLabel(startFen ?? STANDARD_START_FEN, line.basePly - 1, baseMove).replace(
+          '… ',
+          '...',
+        )
+      : undefined);
+  const baseText = baseLabel ? `after ${baseLabel}` : line.basePly === 0 ? 'from start' : null;
 
   const lineContext = useMemo<ProsePositionContext>(
     () => ({
@@ -2423,15 +2460,27 @@ const LineCard = memo(function LineCard(props: {
   );
 
   const handleTitlePreview = () => {
+    if (!canPreview) return;
     const startStep = isActive && activeStep > 0 ? activeStep : 0;
-    const remaining = line.moves.slice(startStep);
+    const remaining = line.moves.slice(startStep, startStep + LINE_PREVIEW_MAX);
     if (remaining.length === 0) return;
     const fromFen =
       startStep > 0 ? replayFrom(line.baseFen, line.moves.slice(0, startStep)).fen() : line.baseFen;
     const arrows = previewMovesFromFen(fromFen, remaining);
-    if (arrows.length > 0) {
+    if (arrows.length === 0) return;
+    // Before the line's start: draw the game moves that lead there first, faint, then the line.
+    const leadUp = !isActive && leadUpPly !== null ? moves.slice(leadUpPly, line.basePly) : [];
+    if (leadUp.length === 0) {
       onHoverMention({ arrows, highlights: [] });
+      return;
     }
+    const shown = replayFrom(startFen ?? STANDARD_START_FEN, moves.slice(0, leadUpPly!)).fen();
+    const setup = previewMovesFromFen(shown, leadUp).map(arrow => ({ ...arrow, setup: true }));
+    if (setup.length !== leadUp.length) return;
+    onHoverMention({
+      arrows: [...setup, ...arrows].map((arrow, i) => ({ ...arrow, step: i + 1 })),
+      highlights: [],
+    });
   };
 
   return (
@@ -2443,7 +2492,11 @@ const LineCard = memo(function LineCard(props: {
         <button
           type="button"
           className="agent-line-title"
-          title="Hover to preview arrows · click to step through line"
+          title={
+            canPreview
+              ? 'Hover to preview arrows · click to step through line'
+              : 'Click to step through line'
+          }
           onMouseEnter={handleTitlePreview}
           onMouseLeave={() => onHoverMention(null)}
           onFocus={handleTitlePreview}
@@ -2455,7 +2508,25 @@ const LineCard = memo(function LineCard(props: {
         >
           <strong>{line.label}</strong>
         </button>
-        {line.from === 'start' && <span className="label">from start</span>}
+        {baseText &&
+          (atBase ? (
+            <span className="line-base is-synced" title={`Board is ${baseText}`}>
+              <i className="reply-pos-dot" aria-hidden="true" />
+              <span>{baseText}</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="line-base"
+              title={`Set board to the position ${baseText}`}
+              onClick={() => {
+                onHoverMention(null);
+                onSelectStep(line.id, 0);
+              }}
+            >
+              {baseText}
+            </button>
+          ))}
       </div>
       {line.note && (
         <div className="agent-line-note">
@@ -2487,6 +2558,30 @@ const LineCard = memo(function LineCard(props: {
     </article>
   );
 });
+
+/** Most arrows a line's hover preview draws; beyond this the board is unreadable. */
+const LINE_PREVIEW_MAX = 8;
+
+/** Placement, side to move, castling rights and en passant square: a FEN without its move counters. */
+function positionKey(fen: string): string {
+  return fen.split(' ', 4).join(' ');
+}
+
+/**
+ * The mainline ply the board is on when hovering `line` can be previewed from it: a ply at or
+ * before the line's start, on a mainline that still reaches that start. Null otherwise.
+ */
+function leadUpPly(
+  line: SessionLine,
+  mainlineKeys: readonly string[],
+  shownKey: string,
+): number | null {
+  const baseKey = positionKey(line.baseFen);
+  // The mainline has moved on from this line's start: only the start position itself previews.
+  if (mainlineKeys[line.basePly] !== baseKey) return shownKey === baseKey ? line.basePly : null;
+  const ply = mainlineKeys.lastIndexOf(shownKey, line.basePly);
+  return ply < 0 ? null : ply;
+}
 
 function formatMoveLabel(baseFen: string, index: number, san: string): string {
   const parts = baseFen.split(' ');

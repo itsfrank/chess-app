@@ -379,7 +379,7 @@ export class SessionManager {
     const mainFen = replayStrict(nextStartFen, nextMoves.slice(0, nextPly)).fen();
 
     if (body.lines !== undefined) {
-      nextLines = parseLines(body.lines, nextStartFen, mainFen, nextPly);
+      nextLines = parseLines(body.lines, nextStartFen, nextMoves, nextPly);
       if (body.activeLine === undefined) nextActiveLine = null;
     }
 
@@ -3301,10 +3301,18 @@ function parseHighlights(value: unknown): SessionHighlight[] {
   });
 }
 
+/** How much of a line that only repeats mainline moves is kept, since it has no branch point to anchor at. */
+const MAINLINE_ECHO_TAIL = 4;
+
+/**
+ * Sidebar lines, each anchored at the mainline position where its own moves begin. The UI lists
+ * and previews exactly `moves`, so a line posted from the start that follows the game for thirty
+ * moves before branching is stored from the branch, not from move 1.
+ */
 function parseLines(
   value: unknown,
   sessionStartFen: string,
-  currentFen: string,
+  mainMoves: readonly string[],
   currentPly: number,
 ): SessionLine[] {
   if (!Array.isArray(value)) throw new HttpError(400, 'lines must be an array');
@@ -3325,23 +3333,72 @@ function parseLines(
       DEFAULT_AGENT_COLORS[index % DEFAULT_AGENT_COLORS.length],
       'line color',
     );
-    const from = entry.from === undefined ? 'current' : entry.from;
-    if (from !== 'current' && from !== 'start') {
-      throw new HttpError(400, 'line.from must be "current" or "start"');
+    const origin = entry.from === undefined ? 'current' : entry.from;
+    const mainFenAt = (ply: number) => replayStrict(sessionStartFen, mainMoves.slice(0, ply)).fen();
+    let from: SessionLine['from'];
+    let basePly: number;
+    if (origin === 'current') {
+      from = 'current';
+      basePly = currentPly;
+    } else if (origin === 'start') {
+      from = 'start';
+      basePly = 0;
+    } else if (typeof origin === 'object' && origin !== null && !Array.isArray(origin)) {
+      const ply = (origin as Record<string, unknown>).ply;
+      if (typeof ply !== 'number' || !Number.isInteger(ply) || ply < 0 || ply > mainMoves.length) {
+        throw new HttpError(
+          400,
+          `line.from.ply must be an integer between 0 and ${mainMoves.length}`,
+        );
+      }
+      from = 'ply';
+      basePly = ply;
+    } else {
+      throw new HttpError(400, 'line.from must be "current", "start", or { ply }');
     }
-    const baseFen = from === 'start' ? sessionStartFen : currentFen;
-    const basePly = from === 'start' ? 0 : currentPly;
-    const moves = parseMoveList(baseFen, entry.moves, `lines[${index}].moves`);
+    let baseFen = mainFenAt(basePly);
+    let moves = parseMoveList(baseFen, entry.moves, `lines[${index}].moves`);
     if (moves.length === 0) {
       throw new HttpError(400, `Line "${label}" must contain at least one move`);
     }
+    if (origin === 'start') {
+      let shared = 0;
+      while (
+        shared < moves.length &&
+        shared < mainMoves.length &&
+        moves[shared] === mainMoves[shared]
+      ) {
+        shared++;
+      }
+      if (shared === moves.length) shared = Math.max(0, moves.length - MAINLINE_ECHO_TAIL);
+      if (shared > 0) {
+        from = 'ply';
+        basePly = shared;
+        baseFen = mainFenAt(shared);
+        moves = moves.slice(shared);
+      }
+    }
+    const baseLabel =
+      basePly > 0
+        ? formatPlyMoveLabel(sessionStartFen, basePly - 1, mainMoves[basePly - 1]!)
+        : undefined;
     const rawId =
       typeof entry.id === 'string' && entry.id.trim()
         ? entry.id.trim().slice(0, 48)
         : `line-${index + 1}`;
     const id = seen.has(rawId) ? `${rawId}-${index + 1}` : rawId;
     seen.add(id);
-    return { id, label, ...(note ? { note } : {}), color, from, baseFen, basePly, moves };
+    return {
+      id,
+      label,
+      ...(note ? { note } : {}),
+      color,
+      from,
+      baseFen,
+      basePly,
+      ...(baseLabel ? { baseLabel } : {}),
+      moves,
+    };
   });
 }
 

@@ -1012,6 +1012,95 @@ describe('SessionManager', () => {
     expect(afterAnchorBranch.ply).toBe(7);
   });
 
+  it('anchors sidebar lines where they leave the game instead of at move 1', () => {
+    const manager = new SessionManager();
+    const s = manager.create('u1');
+    const game =
+      'd4 e6 Nf3 d5 c4 c5 cxd5 exd5 g3 Nf6 Bg2 Bg4 Ne5 Bh5 O-O Bd6 Qa4+ Nbd7 Nxd7 Qxd7 Qxd7+ Nxd7 Bxd5 Rb8 dxc5 Bxc5 Nc3 Bb4 Bf4 Rd8 Bxb7 Bxc3 bxc3 O-O e3 Nb6 Bc7 Rd7 Bxb6 Rxb7'.split(
+        ' ',
+      );
+    const s2 = manager.setState(
+      'u1',
+      s.id,
+      {
+        expectedVersion: s.version,
+        moves: game,
+        lines: [
+          // Follows the game for 34 plies, then branches.
+          {
+            id: 'bc7',
+            label: '18. Bc7 while d7 is occupied',
+            from: 'start',
+            moves: [...game.slice(0, 34), 'Bc7', 'Rde8', 'Bd6', 'Rxe2', 'Bxf8', 'Kxf8', 'Rfe1'],
+          },
+          {
+            id: 'qa4',
+            label: 'After 7...Bh5 · 8. Qa4+ immediately',
+            from: 'start',
+            moves: [...game.slice(0, 14), 'Qa4+', 'Nc6', 'Nc3', 'Qd6', 'Bg5'],
+          },
+          // Only repeats game moves: no branch point, so the tail is kept.
+          { id: 'game', label: 'Game · 19...Rd7', from: 'start', moves: game },
+          // Explicit anchor, without moving the board.
+          { id: 'at-ply', label: '18. Bc7', from: { ply: 34 }, moves: ['Bc7', 'Rde8'] },
+          // Shares nothing with the game: stays a from-start line.
+          { id: 'other', label: '1. e4', from: 'start', moves: ['e4', 'e5'] },
+          { id: 'tip', label: '21. Bd4', moves: ['Bd4'] },
+        ],
+      },
+      'agent',
+    );
+    const byId = Object.fromEntries(s2.lines.map(line => [line.id, line]));
+
+    expect(byId.bc7).toMatchObject({ from: 'ply', basePly: 34, baseLabel: '17...O-O' });
+    expect(byId.bc7.moves).toEqual(['Bc7', 'Rde8', 'Bd6', 'Rxe2', 'Bxf8', 'Kxf8', 'Rfe1']);
+    expect(byId.qa4).toMatchObject({ from: 'ply', basePly: 14, baseLabel: '7...Bh5' });
+    expect(byId.qa4.moves).toEqual(['Qa4+', 'Nc6', 'Nc3', 'Qd6', 'Bg5']);
+    expect(byId.game).toMatchObject({ from: 'ply', basePly: 36, baseLabel: '18...Nb6' });
+    expect(byId.game.moves).toEqual(['Bc7', 'Rd7', 'Bxb6', 'Rxb7']);
+    expect(byId['at-ply']).toMatchObject({ from: 'ply', basePly: 34, baseLabel: '17...O-O' });
+    expect(byId['at-ply'].baseFen).toBe(byId.bc7.baseFen);
+    expect(byId.other).toMatchObject({ from: 'start', basePly: 0, moves: ['e4', 'e5'] });
+    expect(byId.other.baseLabel).toBeUndefined();
+    expect(byId.tip).toMatchObject({ from: 'current', basePly: 40, baseLabel: '20...Rxb7' });
+
+    // Posting lines never moves the board.
+    expect(s2.ply).toBe(40);
+
+    // Step 0 of an anchored line shows its base position; playing on from it rejoins the game there.
+    const atBase = manager.setState(
+      'u1',
+      s.id,
+      { expectedVersion: s2.version, activeLine: { id: 'bc7', step: 0 } },
+      'user',
+    );
+    expect(atBase.shownFen).toBe(byId.bc7.baseFen);
+    const stepped = manager.setState(
+      'u1',
+      s.id,
+      { expectedVersion: atBase.version, activeLine: { id: 'bc7', step: 1 } },
+      'user',
+    );
+    const branched = manager.playMove(
+      'u1',
+      s.id,
+      { expectedVersion: stepped.version, san: 'Rde8', branch: true },
+      'user',
+    );
+    expect(branched.moves).toEqual([...game.slice(0, 34), 'Bc7', 'Rde8']);
+
+    for (const from of [{ ply: 41 }, { ply: -1 }, { ply: 1.5 }, {}, 'middle', 3]) {
+      expect(() =>
+        manager.setState(
+          'u1',
+          s.id,
+          { expectedVersion: branched.version, lines: [{ label: 'x', from, moves: ['e4'] }] },
+          'agent',
+        ),
+      ).toThrow(/line\.from/);
+    }
+  });
+
   it('prevents coach reply position drift when the user branches the mainline while waiting', () => {
     const manager = new SessionManager();
     const s = manager.create('u1');

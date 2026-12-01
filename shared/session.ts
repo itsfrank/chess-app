@@ -66,8 +66,12 @@ export type SessionLineInput = {
   note?: string;
   color?: string;
   moves: string[];
-  /** 'current' (default) continues from mainline `fen` at `ply`; 'start' starts from `session.startFen`. */
-  from?: 'current' | 'start';
+  /**
+   * Where `moves` begin. 'current' (default) continues from the mainline position at `ply`;
+   * `{ ply }` continues from that mainline ply without moving the board; 'start' lists moves from
+   * `session.startFen`, and the server then anchors the line where it leaves the mainline.
+   */
+  from?: 'current' | 'start' | { ply: number };
 };
 
 export type SessionLine = {
@@ -75,12 +79,19 @@ export type SessionLine = {
   label: string;
   note?: string;
   color: string;
-  from: 'current' | 'start';
+  /**
+   * 'start': `moves` begin at `session.startFen`. 'current': anchored at the board's ply when
+   * posted. 'ply': anchored at a mainline ply, either requested with `{ ply }` or found by the
+   * server as the point where a from-start line leaves the mainline.
+   */
+  from: 'current' | 'start' | 'ply';
   /** Position immediately before `moves[0]`, fixed when the line is created. */
   baseFen: string;
   /** Mainline half-move index corresponding to `baseFen`. */
   basePly: number;
-  /** Canonical SAN moves. */
+  /** The mainline move that reached `baseFen` (e.g. `17...O-O`), absent when the line begins at the start. */
+  baseLabel?: string;
+  /** Canonical SAN moves from `baseFen`. Shared mainline moves of a from-start line are not repeated here. */
   moves: string[];
 };
 
