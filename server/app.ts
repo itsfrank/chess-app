@@ -353,7 +353,7 @@ export function createApp(options: AppOptions = {}): Server {
         requireOwner(authUser);
         const [, , , resource, id, extra] = pathname.split('/');
         if (extra) throw new HttpError(404, 'Not found');
-        if (resource === 'rating' && !id && method === 'GET') return spar.rating(authUser.id);
+        if (resource === 'rating' && !id && method === 'GET') return spar.ratings(authUser.id);
         if (resource !== 'games') throw new HttpError(404, 'Not found');
         if (!id) {
           if (method === 'GET') return spar.list(authUser.id);

@@ -18,7 +18,7 @@ import type {
 import type {
   SparGame,
   SparGamesResponse,
-  SparRating,
+  SparRatings,
   SparStartRequest,
   SparUpdateRequest,
   SparUpdateResponse,
@@ -101,7 +101,7 @@ const jsonBody = (method: string, body: unknown): RequestInit => ({
 /** Owner-only spar records and ranked rating. */
 export const sparApi = {
   list: () => requestJson<SparGamesResponse>('/api/spar/games'),
-  rating: () => requestJson<SparRating>('/api/spar/rating'),
+  ratings: () => requestJson<SparRatings>('/api/spar/rating'),
   active: async (sessionId: string) =>
     (
       await requestJson<{ game: SparGame | null }>(

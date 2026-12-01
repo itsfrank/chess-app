@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { STANDARD_START_FEN } from '../shared/session.ts';
 import { glicko2Update, rankedBotElo, resolveSparColor } from '../shared/spar.ts';
@@ -52,7 +55,7 @@ describe('SparStore', () => {
     const game = ranked(s);
     expect(game.botElo).toBe(1500);
     expect(game.fogOfWar).toBe(true);
-    const { game: done, rating } = s.update('owner', game.id, {
+    const { game: done, ratings } = s.update('owner', game.id, {
       moves: FOOLS_MATE,
       engine: 'maia3',
     });
@@ -64,9 +67,12 @@ describe('SparStore', () => {
     });
     expect(done!.moveTimes).toHaveLength(4);
     expect(done!.rating!.after!.rating).toBeLessThan(1500);
+    const rating = ratings.maia3;
     expect(rating.games).toBe(1);
     expect(rating.rating).toBe(done!.rating!.after!.rating);
     expect(rating.nextBotElo).toBe(rankedBotElo(rating.rating));
+    expect(done!.pool).toBe('maia3');
+    expect(ratings.fallback.games).toBe(0);
   });
 
   it('refuses takebacks and pauses in ranked, and resigning loses', () => {
@@ -79,7 +85,48 @@ describe('SparStore', () => {
     expect(s.active('owner', 's1')!.moves).toEqual(['e4', 'e5']);
     const { game: resigned } = s.update('owner', game.id, { action: 'end' });
     expect(resigned).toMatchObject({ result: '0-1', termination: 'resigned' });
-    expect(s.rating('owner').games).toBe(1);
+    expect(s.ratings('owner').maia3.games).toBe(1);
+  });
+
+  it('rates fallback-bot games in their own pool within the fallback’s 1000–2200 band', () => {
+    const s = store();
+    const { game } = s.start('owner', {
+      mode: 'ranked',
+      playerColor: 'white',
+      sessionId: 's1',
+      engine: 'fallback',
+      lichessExplorer: true,
+    });
+    expect(game).toMatchObject({ pool: 'fallback', rated: true, lichessExplorer: true });
+    s.update('owner', game!.id, { moves: ['e4', 'e5'], engine: 'fallback' });
+    const { game: done, ratings } = s.update('owner', game!.id, { action: 'resign' });
+    expect(done!.rating!.after).toBeDefined();
+    expect(ratings.fallback.games).toBe(1);
+    expect(ratings.maia3.games).toBe(0);
+    expect(rankedBotElo(700, 'fallback')).toBe(1000);
+    expect(rankedBotElo(700, 'maia3')).toBe(700);
+  });
+
+  it('upgrades a single-rating file to per-pool ratings', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'spar-'));
+    try {
+      mkdirSync(join(dir, 'owner'));
+      const old = { rating: 1420, rd: 120, volatility: 0.06, games: 7 };
+      writeFileSync(
+        join(dir, 'owner', 'spar.json'),
+        JSON.stringify({
+          version: 1,
+          rating: old,
+          games: [{ ...ranked(store()), status: 'finished', pool: undefined }],
+        }),
+      );
+      const listed = new SparStore(dir).list('owner');
+      expect(listed.ratings.maia3).toMatchObject({ rating: 1420, games: 7 });
+      expect(listed.ratings.fallback).toMatchObject({ rating: 1500, games: 0 });
+      expect(listed.games[0]!.pool).toBe('maia3');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('stops rating a ranked game once the fallback engine plays', () => {
@@ -89,7 +136,7 @@ describe('SparStore', () => {
     const { game: done } = s.update('owner', game.id, { action: 'resign' });
     expect(done).toMatchObject({ rated: false, result: '0-1' });
     expect(done!.rating!.after).toBeUndefined();
-    expect(s.rating('owner').games).toBe(0);
+    expect(s.ratings('owner').maia3.games).toBe(0);
   });
 
   it('abandons an open ranked game as a loss when the next one starts, and alternates colour', () => {
@@ -111,7 +158,7 @@ describe('SparStore', () => {
     const { game: gone } = s.update('owner', game.id, { action: 'resign' });
     expect(gone).toBeNull();
     expect(s.list('owner').games).toEqual([]);
-    expect(s.rating('owner').games).toBe(0);
+    expect(s.ratings('owner').maia3.games).toBe(0);
   });
 
   it('keeps the moves before a casual spar, counts takebacks, and leaves End undecided', () => {

@@ -18,6 +18,7 @@ import type {
   SessionState,
 } from '../../shared/session';
 import { STANDARD_START_FEN } from '../../shared/session';
+import { sparBotName } from '../../shared/spar';
 import { analysisArrows } from '../analysis';
 import { externalAnalysisLinks, withMainlinePrefix, type AnalysisLine } from '../analysisLinks';
 import {
@@ -943,7 +944,7 @@ export function Workspace() {
     if (opts.mode === 'ranked') {
       // Ranked games start from move 1 on a fresh board, leaving this session as it was.
       setProseLine(null);
-      const bot = `Maia3 ${opts.elo}`;
+      const bot = sparBotName(spar.maiaAvailable ? 'maia3' : 'fallback', opts.elo);
       const sessionId = await session.loadIntoSession({
         fen: STANDARD_START_FEN,
         orientation: opts.playerColor,
@@ -1761,7 +1762,7 @@ export function Workspace() {
                   isActive={!!spar.active}
                   disabled={!state || !connected || (!!result && !isOwner)}
                   canRank={isOwner}
-                  rating={spar.rating}
+                  ratings={spar.ratings}
                   rankedInProgress={
                     spar.active?.mode === 'ranked' && spar.active.status !== 'finished'
                   }

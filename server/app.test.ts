@@ -95,7 +95,9 @@ describe('createApp (production forward-auth mode)', () => {
     });
     expect(((await active.json()) as { game: { id: string } }).game.id).toBe(game.id);
     const rating = await fetch(`${url}/api/spar/rating`, { headers: FRANK_SESSION });
-    expect(((await rating.json()) as { nextBotElo: number }).nextBotElo).toBe(1500);
+    expect(((await rating.json()) as { maia3: { nextBotElo: number } }).maia3.nextBotElo).toBe(
+      1500,
+    );
   });
 
   it('documents the spar endpoints in /api/help for the owner only', async () => {

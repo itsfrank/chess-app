@@ -2,6 +2,16 @@
 import type { OpponentEngineKind, PlayerColor } from './protocol.ts';
 
 export type SparMode = 'casual' | 'ranked';
+/**
+ * Ranked games are rated in a separate pool per bot: Maia3 (calibrated on human games) or the
+ * browser fallback (Lichess explorer + softened Stockfish), whose ratings aren't comparable.
+ */
+export type SparPool = OpponentEngineKind;
+export const SPAR_POOLS: readonly SparPool[] = ['maia3', 'fallback'];
+export const SPAR_POOL_LABELS: Record<SparPool, string> = {
+  maia3: 'Maia3',
+  fallback: 'Fallback bot',
+};
 export type SparResult = '1-0' | '0-1' | '1/2-1/2' | '*';
 export type SparTermination =
   | 'checkmate'
@@ -20,12 +30,16 @@ export type SparRatingPoint = { rating: number; rd: number };
 export type SparGame = {
   id: string;
   mode: SparMode;
-  /** Ranked games stop counting if the bot ever falls back from Maia3. */
+  /** Ranked only: the rating pool, i.e. the bot the game was rated against. */
+  pool?: SparPool;
+  /** Ranked games stop counting if a move comes from a different bot than the pool's. */
   rated: boolean;
+  /** Fallback bot only: whether it had a Lichess token, so it played book moves from real games. */
+  lichessExplorer?: boolean;
   status: 'playing' | 'finished';
   playerColor: PlayerColor;
   botElo: number;
-  /** Every engine that played a move for the bot. */
+  /** The bot the game started with, then any other engine that played a move for it. */
   engines: OpponentEngineKind[];
   fogOfWar: boolean;
   sessionId: string;
@@ -47,6 +61,7 @@ export type SparGame = {
 };
 
 export type SparRating = SparRatingPoint & {
+  pool: SparPool;
   volatility: number;
   games: number;
   /** True until the rating settles (RD at or below `PROVISIONAL_RD`). */
@@ -57,7 +72,9 @@ export type SparRating = SparRatingPoint & {
   lastRankedColor: PlayerColor | null;
 };
 
-export type SparGamesResponse = { rating: SparRating; games: SparGame[] };
+export type SparRatings = Record<SparPool, SparRating>;
+
+export type SparGamesResponse = { ratings: SparRatings; games: SparGame[] };
 
 export type SparColorChoice = PlayerColor | 'alternate';
 
@@ -71,7 +88,10 @@ export type SparStartRequest = {
   startFen?: string;
   moves?: string[];
   startPly?: number;
+  /** The bot that will play; for ranked games it also picks the rating pool. */
   engine: OpponentEngineKind;
+  /** Fallback bot only: whether a Lichess token lets it play book moves from real games. */
+  lichessExplorer?: boolean;
 };
 
 export type SparUpdateRequest = {
@@ -83,18 +103,34 @@ export type SparUpdateRequest = {
 };
 
 /** Response to an update: the game, or null when an empty game was discarded. */
-export type SparUpdateResponse = { game: SparGame | null; rating: SparRating };
+export type SparUpdateResponse = { game: SparGame | null; ratings: SparRatings };
 
 /** Maia3 accepts 0–5000; outside this band its play stops resembling real players. */
 export const SPAR_ELO_LIMITS = { min: 600, max: 2600 } as const;
+/** The bot ratings each pool can play at (the fallback clamps to 1000–2200 itself). */
+export const SPAR_POOL_ELO_LIMITS: Record<SparPool, { min: number; max: number }> = {
+  maia3: SPAR_ELO_LIMITS,
+  fallback: { min: 1000, max: 2200 },
+};
 export const PROVISIONAL_RD = 110;
 export const INITIAL_SPAR_RATING = { rating: 1500, rd: 350, volatility: 0.06 } as const;
 
-/** The bot rating for a ranked game: the player's rating to the nearest 25, within Maia's band. */
-export function rankedBotElo(rating: number): number {
-  const rounded = Math.round(rating / 25) * 25;
-  return Math.max(SPAR_ELO_LIMITS.min, Math.min(SPAR_ELO_LIMITS.max, rounded));
+/** The bot rating for a ranked game: the player's rating to the nearest 25, within the pool's band. */
+export function rankedBotElo(rating: number, pool: SparPool = 'maia3'): number {
+  const { min, max } = SPAR_POOL_ELO_LIMITS[pool];
+  return Math.max(min, Math.min(max, Math.round(rating / 25) * 25));
 }
+
+/** Which bot a game was against: its ranked pool, else the bot it started with. */
+export const botOf = (game: Pick<SparGame, 'pool' | 'engines'>): SparPool =>
+  game.pool ?? game.engines[0] ?? 'maia3';
+
+/** "Maia3 1525" / "Fallback bot 1325". */
+export const sparBotName = (pool: SparPool, elo: number) => `${SPAR_POOL_LABELS[pool]} ${elo}`;
+
+/** A game's pool: ranked games recorded before pools existed were all Maia3. */
+export const poolOf = (game: Pick<SparGame, 'mode' | 'pool'>): SparPool | null =>
+  game.mode === 'ranked' ? (game.pool ?? 'maia3') : null;
 
 export function resolveSparColor(
   choice: SparColorChoice,

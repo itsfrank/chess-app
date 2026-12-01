@@ -2,7 +2,12 @@ import { useEffect, useState } from 'react';
 import { Chess } from 'chess.js';
 import type { SessionStatePatch } from '../../shared/session';
 import {
+  botOf,
   playerScore,
+  poolOf,
+  SPAR_POOL_LABELS,
+  SPAR_POOLS,
+  sparBotName,
   type SparGame,
   type SparGamesResponse,
   type SparTermination,
@@ -23,7 +28,7 @@ const ENDINGS: Record<SparTermination, string> = {
   ended: 'ended early',
 };
 
-const botName = (game: SparGame) => `Maia3 ${game.botElo}`;
+const botName = (game: SparGame) => sparBotName(botOf(game), game.botElo);
 
 /** PGN of the whole recorded line (with SetUp/FEN headers for a custom start). */
 export function sparGamePgn(game: SparGame): string {
@@ -101,7 +106,12 @@ export function SparGamesTab({
       <div className="load-chesscom-bar">
         <span className="label">
           {data
-            ? `Ranked rating ${formatSparRating(data.rating)} · ${data.rating.games} rated`
+            ? SPAR_POOLS.filter(pool => pool === 'maia3' || data.ratings[pool].games > 0)
+                .map(
+                  pool =>
+                    `${SPAR_POOL_LABELS[pool]} ${formatSparRating(data.ratings[pool])} · ${data.ratings[pool].games} rated`,
+                )
+                .join('  ·  ')
             : 'Your spar games'}
         </span>
         <div className="spar-segmented load-spar-filter" role="group" aria-label="Show">
@@ -138,6 +148,11 @@ export function SparGamesTab({
             const delta = ratingDelta(game);
             const details = [
               game.playerColor,
+              botOf(game) === 'fallback'
+                ? game.lichessExplorer === false
+                  ? 'fallback bot, no Lichess book'
+                  : 'fallback bot'
+                : null,
               game.startPly > 0 ? `from move ${Math.floor(game.startPly / 2) + 1}` : null,
               `${Math.ceil(played / 2)} moves`,
               game.status === 'playing'
@@ -158,7 +173,11 @@ export function SparGamesTab({
                 <span className="load-game-main">
                   <strong>
                     vs {botName(game)}
-                    {game.mode === 'ranked' && <span className="load-spar-badge">Ranked</span>}
+                    {game.mode === 'ranked' && (
+                      <span className={`load-spar-badge is-${poolOf(game)}`}>
+                        {poolOf(game) === 'fallback' ? 'Ranked · fallback pool' : 'Ranked'}
+                      </span>
+                    )}
                     {delta && (
                       <span
                         className={`load-spar-delta ${delta.startsWith('+') ? 'is-up' : delta === 'unrated' ? '' : 'is-down'}`}

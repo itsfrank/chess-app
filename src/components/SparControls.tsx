@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { OPPONENT_ELOS, type OpponentElo, type PlayerColor } from '../../shared/protocol';
 import {
   resolveSparColor,
+  SPAR_POOL_LABELS,
   type SparColorChoice,
   type SparMode,
+  type SparPool,
   type SparRating,
+  type SparRatings,
 } from '../../shared/spar';
 import type { ActiveSpar } from '../hooks/useSparring';
 import { Icon } from './Icon';
@@ -55,7 +58,7 @@ export function SparMenuButton({
   isActive,
   disabled,
   canRank,
-  rating,
+  ratings,
   rankedInProgress,
   onOpen,
   onStart,
@@ -68,7 +71,8 @@ export function SparMenuButton({
   disabled: boolean;
   /** Owner only: ranked play against a bot matched to your rating. */
   canRank: boolean;
-  rating: SparRating | null;
+  /** Your rating in each bot's pool. */
+  ratings: SparRatings | null;
   /** An unfinished ranked game exists; starting another resigns it. */
   rankedInProgress: boolean;
   onOpen: () => void;
@@ -119,7 +123,10 @@ export function SparMenuButton({
   };
 
   const ranked = canRank && mode === 'ranked';
-  const rankedBlocked = ranked && maiaAvailable === false;
+  // Ranked games are rated against whichever bot this server has: Maia3, else the fallback.
+  const pool: SparPool = maiaAvailable ? 'maia3' : 'fallback';
+  const rating = ratings?.[pool] ?? null;
+  const rankedBlocked = ranked && maiaAvailable === null;
   const chooseMode = (next: SparMode) => {
     setMode(next);
     writeStored(MODE_STORAGE_KEY, next);
@@ -190,11 +197,19 @@ export function SparMenuButton({
           {ranked ? (
             <>
               <p className="spar-popover-sub">
-                A new game from the start against Maia3 at your rating. Eval stays hidden, and
-                there&rsquo;s no takeback or coach until it&rsquo;s over: resign to get help.
+                A new game from the start against {pool === 'maia3' ? 'Maia3' : 'the fallback bot'}{' '}
+                at your rating. Eval stays hidden, and there&rsquo;s no takeback or coach until
+                it&rsquo;s over: resign to get help.
               </p>
+              {pool === 'fallback' && (
+                <p className="spar-popover-note">
+                  Maia3 isn&rsquo;t available here, so this game is rated in a separate{' '}
+                  <strong>fallback-bot</strong> pool (bot 1000–2200, Lichess book + softened
+                  Stockfish). It won&rsquo;t mix with your Maia3 rating.
+                </p>
+              )}
               <div className="spar-rating-line">
-                <span className="label">Your rating</span>
+                <span className="label">{SPAR_POOL_LABELS[pool]} rating</span>
                 <strong>{rating ? formatSparRating(rating) : '…'}</strong>
                 <span className="spar-rating-meta">
                   {rating
@@ -217,11 +232,6 @@ export function SparMenuButton({
                   ))}
                 </div>
               </div>
-              {rankedBlocked && (
-                <p className="spar-popover-warning">
-                  Maia3 isn&rsquo;t available on this server, so ranked games are off.
-                </p>
-              )}
             </>
           ) : (
             <>
@@ -346,11 +356,15 @@ export function SparBar({
   onEnd: () => void;
 }) {
   const [confirmingResign, setConfirmingResign] = useState(false);
-  const engineName = spar.engineUsed === 'maia3' ? 'Maia3' : 'Human-like';
+  const ranked = spar.mode === 'ranked';
+  const engineName = ranked
+    ? SPAR_POOL_LABELS[spar.record?.pool ?? spar.engineUsed]
+    : spar.engineUsed === 'maia3'
+      ? 'Maia3'
+      : 'Human-like';
   const isPlaying = spar.status === 'playing';
   const isPaused = spar.status === 'paused';
   const isFinished = spar.status === 'finished';
-  const ranked = spar.mode === 'ranked';
   const opponent = `${engineName} ${spar.elo}`;
   const outcome = spar.resigned ? 'You resigned' : resultText || opponent;
   const change = isFinished ? ratingChange(spar) : null;

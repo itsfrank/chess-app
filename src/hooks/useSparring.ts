@@ -7,7 +7,7 @@ import {
   type PlayerColor,
 } from '../../shared/protocol';
 import type { SessionState } from '../../shared/session';
-import type { SparGame, SparMode, SparRating, SparUpdateResponse } from '../../shared/spar';
+import type { SparGame, SparMode, SparRatings, SparUpdateResponse } from '../../shared/spar';
 import { fetchOpponentStatus, requestOpponentMove, sparApi } from '../api';
 import { chooseFallbackOpponentMove } from '../sparring';
 
@@ -59,8 +59,8 @@ export type SparController = {
   defaultElo: OpponentElo;
   thinking: boolean;
   error: string | null;
-  /** Owner only: the ranked rating, once loaded. */
-  rating: SparRating | null;
+  /** Owner only: the ranked rating in each bot's pool, once loaded. */
+  ratings: SparRatings | null;
   refreshRating: () => void;
   /** Starts a game, recording it first when recording; rejects if a ranked game can't start. */
   start: (options: SparStartOptions) => Promise<void>;
@@ -102,7 +102,7 @@ export function useSparring(options: {
   const [thinking, setThinking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [rating, setRating] = useState<SparRating | null>(null);
+  const [ratings, setRatings] = useState<SparRatings | null>(null);
   /** Record writes run one at a time, in order. */
   const recordQueue = useRef<Promise<unknown>>(Promise.resolve());
   const syncedKey = useRef('');
@@ -251,7 +251,7 @@ export function useSparring(options: {
 
   /** Applies a record response if it still belongs to the stored game. */
   const applyRecord = useCallback((recordId: string, response: SparUpdateResponse) => {
-    setRating(response.rating);
+    setRatings(response.ratings);
     setStored(prev =>
       prev?.record?.id === recordId ? { ...prev, record: response.game ?? prev.record } : prev,
     );
@@ -280,8 +280,8 @@ export function useSparring(options: {
   const refreshRating = useCallback(() => {
     if (!recording) return;
     void sparApi
-      .rating()
-      .then(setRating)
+      .ratings()
+      .then(setRatings)
       .catch(() => {});
   }, [recording]);
 
@@ -369,9 +369,10 @@ export function useSparring(options: {
             moves: [...cfg.moves],
             startPly: cfg.startPly,
             engine,
+            ...(engine === 'fallback' ? { lichessExplorer: !!lichessToken.trim() } : {}),
           });
           game = response.game;
-          setRating(response.rating);
+          setRatings(response.ratings);
         } catch (caught) {
           if (cfg.mode === 'ranked') throw caught;
           setError(
@@ -407,7 +408,7 @@ export function useSparring(options: {
         record: game,
       });
     },
-    [maiaAvailable, recording],
+    [maiaAvailable, recording, lichessToken],
   );
 
   const pauseForCoach = useCallback(() => {
@@ -461,7 +462,7 @@ export function useSparring(options: {
     defaultElo,
     thinking: isOpponentTurn && thinking,
     error,
-    rating,
+    ratings,
     refreshRating,
     start,
     pauseForCoach,

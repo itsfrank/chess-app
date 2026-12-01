@@ -9,13 +9,17 @@ import {
   INITIAL_SPAR_RATING,
   playerScore,
   PROVISIONAL_RD,
+  poolOf,
   rankedBotElo,
   resolveSparColor,
   SPAR_ELO_LIMITS,
+  SPAR_POOLS,
   type SparGame,
   type SparGamesResponse,
   type SparMode,
+  type SparPool,
   type SparRating,
+  type SparRatings,
   type SparResult,
   type SparTermination,
   type SparUpdateResponse,
@@ -24,15 +28,38 @@ import { VALID_USER_ID } from './auth.ts';
 import { HttpError } from './http.ts';
 
 type StoredRating = { rating: number; rd: number; volatility: number; games: number };
-type SparFile = { version: 1; rating: StoredRating; games: SparGame[] };
+type SparFile = { version: 2; ratings: Record<SparPool, StoredRating>; games: SparGame[] };
+/** Before rating pools: a single rating, which was always Maia3's. */
+type SparFileV1 = { version: 1; rating: StoredRating; games: SparGame[] };
 
 const MAX_MOVES = 1000;
 
+const freshRating = (): StoredRating => ({ ...INITIAL_SPAR_RATING, games: 0 });
+
 const freshFile = (): SparFile => ({
-  version: 1,
-  rating: { ...INITIAL_SPAR_RATING, games: 0 },
+  version: 2,
+  ratings: { maia3: freshRating(), fallback: freshRating() },
   games: [],
 });
+
+/** Reads a stored file, upgrading the single-rating version 1 to per-pool ratings. */
+function migrate(parsed: unknown): SparFile | null {
+  if (!isRecord(parsed) || !Array.isArray(parsed.games)) return null;
+  if (parsed.version === 2 && isRecord(parsed.ratings)) {
+    const file = parsed as SparFile;
+    for (const pool of SPAR_POOLS) file.ratings[pool] ??= freshRating();
+    return file;
+  }
+  if (parsed.version === 1 && isRecord(parsed.rating)) {
+    const old = parsed as SparFileV1;
+    return {
+      version: 2,
+      ratings: { maia3: old.rating, fallback: freshRating() },
+      games: old.games.map(g => (g.mode === 'ranked' ? { ...g, pool: g.pool ?? 'maia3' } : g)),
+    };
+  }
+  return null;
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -114,13 +141,13 @@ export class SparStore {
   list(userId: string): SparGamesResponse {
     const file = this.load(userId);
     return {
-      rating: this.ratingOf(file),
+      ratings: this.ratingsOf(file),
       games: [...file.games].reverse().map(cloneGame),
     };
   }
 
-  rating(userId: string): SparRating {
-    return this.ratingOf(this.load(userId));
+  ratings(userId: string): SparRatings {
+    return this.ratingsOf(this.load(userId));
   }
 
   /** The unfinished game played in `sessionId`, if any. */
@@ -159,7 +186,6 @@ export class SparStore {
       if (moves.length > 0 || board.fen() !== STANDARD_START_FEN) {
         throw new HttpError(400, 'Ranked games start from the initial position');
       }
-      if (engine !== 'maia3') throw new HttpError(409, 'Ranked games need Maia3', 'NEEDS_MAIA');
     }
     if (decided(board)) throw new HttpError(400, 'The game is already over');
 
@@ -170,7 +196,9 @@ export class SparStore {
     }
     file.games = file.games.filter(g => g.status === 'finished' || g.moves.length > 0);
 
-    const rating = this.ratingOf(file);
+    // Ranked games are rated in the pool of the bot that plays them.
+    const pool: SparPool = engine;
+    const rating = this.ratingsOf(file)[pool];
     let botElo: number;
     if (ranked) {
       botElo = rating.nextBotElo;
@@ -187,11 +215,13 @@ export class SparStore {
     const game: SparGame = {
       id: randomUUID(),
       mode: mode as SparMode,
+      ...(ranked ? { pool } : {}),
       rated: ranked,
+      ...(engine === 'fallback' ? { lichessExplorer: input.lichessExplorer === true } : {}),
       status: 'playing',
       playerColor: resolveSparColor(colorChoice, rating.lastRankedColor),
       botElo,
-      engines: [],
+      engines: [engine],
       fogOfWar: ranked ? true : input.fogOfWar !== false,
       sessionId: input.sessionId.trim().slice(0, 64),
       startFen,
@@ -206,7 +236,7 @@ export class SparStore {
     };
     file.games.push(game);
     this.save(userId, file);
-    return { game: cloneGame(game), rating: this.ratingOf(file) };
+    return { game: cloneGame(game), ratings: this.ratingsOf(file) };
   }
 
   /** Records moves, the engine used, a pause, a resignation, or End. */
@@ -224,8 +254,9 @@ export class SparStore {
     if (input.engine !== undefined) {
       const engine = parseEngine(input.engine);
       if (!game.engines.includes(engine)) game.engines.push(engine);
-      // Only Maia3 is calibrated to its rating, so a fallback move makes the game unrated.
-      if (engine === 'fallback') game.rated = false;
+      // A move from a different bot than the pool's makes the rating meaningless.
+      const pool = poolOf(game);
+      if (pool && engine !== pool) game.rated = false;
     }
 
     if (input.moves !== undefined) {
@@ -271,7 +302,7 @@ export class SparStore {
     }
 
     this.save(userId, file);
-    return { game: discarded ? null : cloneGame(game), rating: this.ratingOf(file) };
+    return { game: discarded ? null : cloneGame(game), ratings: this.ratingsOf(file) };
   }
 
   /**
@@ -293,24 +324,32 @@ export class SparStore {
     game.termination = termination;
     game.endedAt = new Date(this.now()).toISOString();
     const score = playerScore(game);
-    if (game.mode === 'ranked' && game.rated && score !== null && game.rating) {
-      const next = glicko2Update(file.rating, game.botElo, score);
-      file.rating = { ...next, games: file.rating.games + 1 };
+    const pool = poolOf(game);
+    if (pool && game.rated && score !== null && game.rating) {
+      const current = file.ratings[pool];
+      const next = glicko2Update(current, game.botElo, score);
+      file.ratings[pool] = { ...next, games: current.games + 1 };
       game.rating.after = { rating: next.rating, rd: next.rd };
     }
   }
 
-  private ratingOf(file: SparFile): SparRating {
+  private ratingsOf(file: SparFile): SparRatings {
+    // "Alternate" follows the latest ranked game in either pool.
     const lastRanked = [...file.games].reverse().find(g => g.mode === 'ranked');
-    return {
-      rating: file.rating.rating,
-      rd: file.rating.rd,
-      volatility: file.rating.volatility,
-      games: file.rating.games,
-      provisional: file.rating.rd > PROVISIONAL_RD,
-      nextBotElo: rankedBotElo(file.rating.rating),
-      lastRankedColor: lastRanked?.playerColor ?? null,
+    const ratingOf = (pool: SparPool): SparRating => {
+      const stored = file.ratings[pool];
+      return {
+        pool,
+        rating: stored.rating,
+        rd: stored.rd,
+        volatility: stored.volatility,
+        games: stored.games,
+        provisional: stored.rd > PROVISIONAL_RD,
+        nextBotElo: rankedBotElo(stored.rating, pool),
+        lastRankedColor: lastRanked?.playerColor ?? null,
+      };
     };
+    return { maia3: ratingOf('maia3'), fallback: ratingOf('fallback') };
   }
 
   private load(userId: string): SparFile {
@@ -321,8 +360,9 @@ export class SparStore {
     const path = this.fileOf(userId);
     if (path) {
       try {
-        const parsed = JSON.parse(readFileSync(path, 'utf8')) as SparFile;
-        if (parsed?.version === 1 && Array.isArray(parsed.games) && parsed.rating) loaded = parsed;
+        const parsed = migrate(JSON.parse(readFileSync(path, 'utf8')));
+        if (!parsed) throw new Error('Unrecognised spar file');
+        loaded = parsed;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
           // Keep the unreadable file for inspection instead of overwriting it with a fresh one.

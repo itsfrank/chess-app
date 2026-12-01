@@ -3801,6 +3801,22 @@ main.is-resizing .sidebar-resizer::after {
   font-size: 12px;
   color: var(--muted);
 }
+.spar-popover-note {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: #ffffff08;
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--muted);
+}
+.spar-popover-note strong {
+  color: var(--soft);
+}
+.load-spar-badge.is-fallback {
+  background: #ffffff10;
+  color: var(--soft);
+}
 .spar-popover-warning {
   margin: 0;
   font-size: 12.5px;
