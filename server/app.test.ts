@@ -73,6 +73,41 @@ describe('createApp (production forward-auth mode)', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('serves spar records to the owner only', async () => {
+    const member = await fetch(`${url}/api/spar/games`, { headers: BROTHER_SESSION });
+    expect(member.status).toBe(403);
+    expect(((await member.json()) as { code: string }).code).toBe('OWNER_ONLY');
+
+    const start = await fetch(`${url}/api/spar/games`, {
+      method: 'POST',
+      headers: { ...FRANK_SESSION, Origin: ORIGIN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'ranked',
+        playerColor: 'white',
+        sessionId: 'abc',
+        engine: 'maia3',
+      }),
+    });
+    expect(start.status).toBe(200);
+    const { game } = (await start.json()) as { game: { id: string } };
+    const active = await fetch(`${url}/api/spar/games/active?sessionId=abc`, {
+      headers: FRANK_KEY,
+    });
+    expect(((await active.json()) as { game: { id: string } }).game.id).toBe(game.id);
+    const rating = await fetch(`${url}/api/spar/rating`, { headers: FRANK_SESSION });
+    expect(((await rating.json()) as { nextBotElo: number }).nextBotElo).toBe(1500);
+  });
+
+  it('documents the spar endpoints in /api/help for the owner only', async () => {
+    const owner = await (await fetch(`${url}/api/help`, { headers: FRANK_KEY })).text();
+    expect(owner).toContain('GET /api/spar/games');
+    expect(owner).not.toContain('owner-only -->');
+    const member = await (await fetch(`${url}/api/help`, { headers: BROTHER_SESSION })).text();
+    expect(member).not.toContain('/api/spar');
+    expect(member).not.toContain('owner-only');
+    expect(member).toContain('### `PUT /api/sessions/:id/webhook`');
+  });
+
   it('serves /healthz unauthenticated and rejects missing auth or disallowed origins', async () => {
     expect((await fetch(`${url}/healthz`)).status).toBe(200);
     expect((await fetch(`${url}/api/me`)).status).toBe(401);

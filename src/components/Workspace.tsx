@@ -10,7 +10,6 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { Chess, type Square } from 'chess.js';
-import type { OpponentElo, PlayerColor } from '../../shared/protocol';
 import type {
   SessionArrow,
   SessionHighlight,
@@ -56,7 +55,7 @@ import { LoadDialog } from './LoadDialog';
 import { HistoryNavigation } from './MoveHistory';
 import { NotesMarkdown, type MentionPreview } from './NotesMarkdown';
 import { QuizCard } from './QuizCard';
-import { SparBar, SparMenuButton } from './SparControls';
+import { SparBar, SparMenuButton, type SparStartChoice } from './SparControls';
 
 const NO_CANDIDATES: SessionArrow[] = [];
 const NO_PREVIEW_ARROWS: PreviewArrow[] = [];
@@ -159,6 +158,8 @@ function resolveQuizLead(
 
 export function Workspace() {
   const { me, settings, save, openSettings } = useAppContext();
+  /** Spar records and ranked play are owner-only. */
+  const isOwner = me?.role === 'owner';
   const session = useSession();
   const { state, connected, loading, error } = session;
 
@@ -397,6 +398,7 @@ export function Workspace() {
     isAtMainlineTip,
     hasPendingUserMove: activeOptimistic !== null,
     lichessToken: settings.lichessToken,
+    recording: isOwner,
     onOpponentMove: handleSparOpponentMove,
   });
 
@@ -406,8 +408,11 @@ export function Workspace() {
   const fogReason = quizFog
     ? 'Analysis hidden during quiz (Fog of War)'
     : sparFog
-      ? 'Analysis hidden while sparring — click Pause & Coach to unlock'
+      ? spar.active?.mode === 'ranked'
+        ? 'Analysis hidden during a ranked game — resign to unlock'
+        : 'Analysis hidden while sparring — click Pause & Coach to unlock'
       : null;
+  const rankedInPlay = spar.active?.mode === 'ranked' && spar.active.status === 'playing';
 
   const sparAllowsTurn =
     !spar.active ||
@@ -926,11 +931,7 @@ export function Workspace() {
     void session.selectPly(nextPly);
   };
 
-  const handleStartSpar = async (opts: {
-    playerColor: PlayerColor;
-    elo: OpponentElo;
-    fogOfWar: boolean;
-  }) => {
+  const handleStartSpar = async (opts: SparStartChoice) => {
     if (!state) return;
     setOptimisticMove(null);
     setHoveredPreview(null);
@@ -939,27 +940,48 @@ export function Workspace() {
       await session.quizDismiss();
     }
 
-    let startPly = state.ply;
+    if (opts.mode === 'ranked') {
+      // Ranked games start from move 1 on a fresh board, leaving this session as it was.
+      setProseLine(null);
+      const bot = `Maia3 ${opts.elo}`;
+      const sessionId = await session.loadIntoSession({
+        fen: STANDARD_START_FEN,
+        orientation: opts.playerColor,
+        players:
+          opts.playerColor === 'white'
+            ? { white: 'You', black: bot }
+            : { white: bot, black: 'You' },
+        title: `Ranked · You vs ${bot}`,
+        notes: '',
+        annotationScope: 'all',
+      });
+      await spar.start({
+        sessionId,
+        mode: 'ranked',
+        playerColor: opts.playerColor,
+        elo: opts.elo,
+        fogOfWar: true,
+        startFen: STANDARD_START_FEN,
+        moves: [],
+        startPly: 0,
+      });
+      return;
+    }
+
+    let startFen = state.startFen;
+    let startMoves: readonly string[] = state.moves;
     if (activeLine && state.activeLine) {
       const prefix = activeLine.moves.slice(0, state.activeLine.step);
-      if (activeLine.from === 'start') {
-        await session.patchState({
-          moves: prefix,
-          ply: prefix.length,
-          activeLine: null,
-          orientation: opts.playerColor,
-        });
-        startPly = prefix.length;
-      } else {
-        const merged = [...state.moves.slice(0, activeLine.basePly), ...prefix];
-        await session.patchState({
-          moves: merged,
-          ply: merged.length,
-          activeLine: null,
-          orientation: opts.playerColor,
-        });
-        startPly = merged.length;
-      }
+      startMoves =
+        activeLine.from === 'start'
+          ? prefix
+          : [...state.moves.slice(0, activeLine.basePly), ...prefix];
+      await session.patchState({
+        moves: [...startMoves],
+        ply: startMoves.length,
+        activeLine: null,
+        orientation: opts.playerColor,
+      });
     } else if (activeProseLine) {
       const prefix = activeProseLine.moves.slice(0, activeProseLine.step);
       const baseMatchesMainline =
@@ -976,41 +998,43 @@ export function Workspace() {
         })();
       setProseLine(null);
       if (baseMatchesMainline) {
-        const merged = [...state.moves.slice(0, activeProseLine.basePly), ...prefix];
+        startMoves = [...state.moves.slice(0, activeProseLine.basePly), ...prefix];
         await session.patchState({
-          moves: merged,
-          ply: merged.length,
+          moves: [...startMoves],
+          ply: startMoves.length,
           activeLine: null,
           orientation: opts.playerColor,
         });
-        startPly = merged.length;
       } else {
+        startFen = shownFen;
+        startMoves = [];
         await session.patchState({
           fen: shownFen,
           activeLine: null,
           orientation: opts.playerColor,
         });
-        startPly = 0;
       }
     } else if (state.ply < state.moves.length) {
-      const trimmed = state.moves.slice(0, state.ply);
+      startMoves = state.moves.slice(0, state.ply);
       await session.patchState({
-        moves: trimmed,
-        ply: trimmed.length,
+        moves: [...startMoves],
+        ply: startMoves.length,
         activeLine: null,
         orientation: opts.playerColor,
       });
-      startPly = trimmed.length;
     } else if (state.orientation !== opts.playerColor) {
       await session.patchState({ orientation: opts.playerColor });
     }
 
-    spar.start({
+    await spar.start({
       sessionId: state.id,
+      mode: 'casual',
       playerColor: opts.playerColor,
       elo: opts.elo,
       fogOfWar: opts.fogOfWar,
-      startPly,
+      startFen,
+      moves: startMoves,
+      startPly: startMoves.length,
     });
   };
 
@@ -1046,8 +1070,10 @@ export function Workspace() {
     if (!state || !spar.active) return;
     const engineLabel = spar.active.engineUsed === 'maia3' ? 'Maia3' : 'the sparring opponent';
     const fromMove = Math.floor(spar.active.startPly / 2) + 1;
+    const kind = spar.active.mode === 'ranked' ? 'a ranked game' : 'sparring';
+    const ending = spar.active.resigned ? ' I resigned.' : '';
     await session.sendMessage(
-      `I just finished sparring as ${spar.active.playerColor} against ${engineLabel} (${spar.active.elo}) starting from move ${fromMove}. Can you review my key mistakes and missed tactics?`,
+      `I just finished ${kind} as ${spar.active.playerColor} against ${engineLabel} (${spar.active.elo}) starting from move ${fromMove}.${ending} Can you review my key mistakes and missed tactics?`,
     );
   };
 
@@ -1644,6 +1670,7 @@ export function Workspace() {
                 onResume={() => void handleResumeSpar()}
                 onTakeback={() => void handleSparTakeback()}
                 onRetry={spar.retry}
+                onResign={() => void spar.resign()}
                 onAskCoachReview={() => void handleAskCoachReview()}
                 onEnd={spar.end}
               />
@@ -1732,8 +1759,14 @@ export function Workspace() {
                   positionLabel={currentPositionLabel}
                   maiaAvailable={spar.maiaAvailable}
                   isActive={!!spar.active}
-                  disabled={!state || !connected || !!result}
-                  onStart={opts => void handleStartSpar(opts)}
+                  disabled={!state || !connected || (!!result && !isOwner)}
+                  canRank={isOwner}
+                  rating={spar.rating}
+                  rankedInProgress={
+                    spar.active?.mode === 'ranked' && spar.active.status !== 'finished'
+                  }
+                  onOpen={spar.refreshRating}
+                  onStart={handleStartSpar}
                 />
               </div>
             </div>
@@ -1836,7 +1869,9 @@ export function Workspace() {
                       }}
                     >
                       <Icon name="upload" size={14} />
-                      Load Chess.com / PGN / FEN…
+                      {isOwner
+                        ? 'Load Chess.com / Spar / PGN / FEN…'
+                        : 'Load Chess.com / PGN / FEN…'}
                     </button>
                     <button
                       type="button"
@@ -2156,6 +2191,7 @@ export function Workspace() {
                 citations={activeCitations}
                 focusSignal={composerFocusSignal}
                 disabled={!connected}
+                lockedMessage={rankedInPlay ? 'Your coach unlocks when the ranked game ends' : null}
                 onRemoveCitation={handleRemoveCitation}
                 onSend={async text => {
                   const quotesToSend = activeCitations;
@@ -2247,7 +2283,9 @@ export function Workspace() {
       {loadOpen && state && (
         <LoadDialog
           state={state}
-          onLoad={patch => session.loadIntoSession(patch)}
+          onLoad={async patch => {
+            await session.loadIntoSession(patch);
+          }}
           onClose={() => setLoadOpen(false)}
         />
       )}

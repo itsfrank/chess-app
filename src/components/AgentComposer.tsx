@@ -164,6 +164,7 @@ export function AgentComposer({
   citations,
   focusSignal,
   disabled,
+  lockedMessage = null,
   onRemoveCitation,
   onSend,
   onDisconnectWebhook,
@@ -177,6 +178,8 @@ export function AgentComposer({
   citations: readonly string[];
   focusSignal: number;
   disabled: boolean;
+  /** When set, sending is off and this replaces the placeholder (e.g. during a ranked game). */
+  lockedMessage?: string | null;
   onRemoveCitation: (index: number) => void;
   onSend: (text: string) => Promise<void>;
   onDisconnectWebhook: () => Promise<void>;
@@ -291,7 +294,7 @@ export function AgentComposer({
   };
 
   const submit = async () => {
-    if (disabled || sending) return;
+    if (disabled || lockedMessage || sending) return;
     let payloadText = trimmed;
     if (!payloadText) {
       if (!hasContextToNudge) return;
@@ -506,16 +509,18 @@ export function AgentComposer({
               className="composer-input"
               rows={1}
               tabIndex={expanded ? 0 : -1}
-              disabled={disabled}
+              disabled={disabled || !!lockedMessage}
               value={draft}
               onChange={handleChange}
               onKeyDown={handleKeyDown}
               placeholder={
-                hasCitations
-                  ? 'Ask about the cited passage…'
-                  : hasContextToNudge
-                    ? 'Ask about your moves or marks…'
-                    : 'Ask the agent about this position…'
+                lockedMessage
+                  ? lockedMessage
+                  : hasCitations
+                    ? 'Ask about the cited passage…'
+                    : hasContextToNudge
+                      ? 'Ask about your moves or marks…'
+                      : 'Ask the agent about this position…'
               }
               aria-label="Message to agent"
             />
@@ -523,7 +528,7 @@ export function AgentComposer({
               type="button"
               className={`composer-send ${isNudge ? 'is-nudge' : ''}`}
               tabIndex={expanded ? 0 : -1}
-              disabled={disabled || sending || (!trimmed && !hasContextToNudge)}
+              disabled={disabled || !!lockedMessage || sending || (!trimmed && !hasContextToNudge)}
               aria-label={sendTitle}
               title={sendTitle}
               onClick={() => void submit()}

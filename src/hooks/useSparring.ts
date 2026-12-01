@@ -7,7 +7,8 @@ import {
   type PlayerColor,
 } from '../../shared/protocol';
 import type { SessionState } from '../../shared/session';
-import { fetchOpponentStatus, requestOpponentMove } from '../api';
+import type { SparGame, SparMode, SparRating, SparUpdateResponse } from '../../shared/spar';
+import { fetchOpponentStatus, requestOpponentMove, sparApi } from '../api';
 import { chooseFallbackOpponentMove } from '../sparring';
 
 const SPAR_ELO_STORAGE_KEY = 'chess-app.sparElo';
@@ -18,11 +19,28 @@ export type SparStatus = 'idle' | 'playing' | 'paused' | 'finished';
 export type ActiveSpar = {
   sessionId: string;
   status: Exclude<SparStatus, 'idle'>;
+  mode: SparMode;
   playerColor: PlayerColor;
-  elo: OpponentElo;
+  elo: number;
   fogOfWar: boolean;
   startPly: number;
   engineUsed: OpponentEngineKind;
+  /** The player resigned (the board itself is not game over). */
+  resigned: boolean;
+  /** The server record (owner only); null when the game is not being recorded. */
+  record: SparGame | null;
+};
+
+export type SparStartOptions = {
+  sessionId: string;
+  mode: SparMode;
+  playerColor: PlayerColor;
+  elo: number;
+  fogOfWar: boolean;
+  startFen: string;
+  /** The session's moves when the spar begins (all before `startPly`). */
+  moves: readonly string[];
+  startPly: number;
 };
 
 function readSavedSparElo(): OpponentElo {
@@ -41,15 +59,14 @@ export type SparController = {
   defaultElo: OpponentElo;
   thinking: boolean;
   error: string | null;
-  start: (options: {
-    sessionId: string;
-    playerColor: PlayerColor;
-    elo: OpponentElo;
-    fogOfWar: boolean;
-    startPly: number;
-  }) => void;
+  /** Owner only: the ranked rating, once loaded. */
+  rating: SparRating | null;
+  refreshRating: () => void;
+  /** Starts a game, recording it first when recording; rejects if a ranked game can't start. */
+  start: (options: SparStartOptions) => Promise<void>;
   pauseForCoach: () => void;
   resume: () => void;
+  resign: () => Promise<void>;
   end: () => void;
   retry: () => void;
 };
@@ -65,10 +82,19 @@ export function useSparring(options: {
   isAtMainlineTip: boolean;
   hasPendingUserMove: boolean;
   lichessToken: string;
+  /** Owner accounts record every game and can play ranked. */
+  recording: boolean;
   onOpponentMove: (san: string) => Promise<void>;
 }): SparController {
-  const { state, shownGame, isAtMainlineTip, hasPendingUserMove, lichessToken, onOpponentMove } =
-    options;
+  const {
+    state,
+    shownGame,
+    isAtMainlineTip,
+    hasPendingUserMove,
+    lichessToken,
+    recording,
+    onOpponentMove,
+  } = options;
 
   const [maiaAvailable, setMaiaAvailable] = useState<boolean | null>(null);
   const [defaultElo, setDefaultElo] = useState<OpponentElo>(readSavedSparElo);
@@ -76,6 +102,15 @@ export function useSparring(options: {
   const [thinking, setThinking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [rating, setRating] = useState<SparRating | null>(null);
+  /** Record writes run one at a time, in order. */
+  const recordQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const syncedKey = useRef('');
+  const restoredSessions = useRef(new Set<string>());
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   const onOpponentMoveRef = useRef(onOpponentMove);
   useEffect(() => {
@@ -214,48 +249,206 @@ export function useSparring(options: {
     attempt,
   ]);
 
+  /** Applies a record response if it still belongs to the stored game. */
+  const applyRecord = useCallback((recordId: string, response: SparUpdateResponse) => {
+    setRating(response.rating);
+    setStored(prev =>
+      prev?.record?.id === recordId ? { ...prev, record: response.game ?? prev.record } : prev,
+    );
+  }, []);
+
+  const writeRecord = useCallback(
+    (recordId: string, body: Parameters<typeof sparApi.update>[1]) => {
+      const run = recordQueue.current.then(async () => {
+        try {
+          const response = await sparApi.update(recordId, body);
+          applyRecord(recordId, response);
+          return response;
+        } catch (caught) {
+          setError(
+            `Couldn't save this game: ${caught instanceof Error ? caught.message : 'request failed'}`,
+          );
+          return null;
+        }
+      });
+      recordQueue.current = run;
+      return run;
+    },
+    [applyRecord],
+  );
+
+  const refreshRating = useCallback(() => {
+    if (!recording) return;
+    void sparApi
+      .rating()
+      .then(setRating)
+      .catch(() => {});
+  }, [recording]);
+
+  // Record each move as it lands (the opponent's with the engine that chose it).
+  const record = stored?.record ?? null;
+  const recordId = record && record.status === 'playing' ? record.id : null;
+  const storedPlaying = stored?.status === 'playing';
+  const sessionMatches = !!stored && !!state && stored.sessionId === state.id;
+  const botMovedLast = !!state && !!stored && state.turn === stored.playerColor;
+  const engineUsed = stored?.engineUsed ?? 'maia3';
+  useEffect(() => {
+    if (!recordId || !storedPlaying || !sessionMatches) return;
+    const key = `${recordId}|${startFen}|${movesKey}`;
+    if (syncedKey.current === key) return;
+    syncedKey.current = key;
+    const moves = movesKey ? movesKey.split(' ') : [];
+    void writeRecord(recordId, {
+      moves,
+      ...(botMovedLast && moves.length > 0 ? { engine: engineUsed } : {}),
+    });
+  }, [
+    recordId,
+    storedPlaying,
+    sessionMatches,
+    startFen,
+    movesKey,
+    botMovedLast,
+    engineUsed,
+    writeRecord,
+  ]);
+
+  // After a reload, pick an unfinished recorded game in this session back up.
+  const sessionId = state?.id ?? null;
+  const hasStored = !!stored;
+  useEffect(() => {
+    if (!recording || !sessionId || hasStored || restoredSessions.current.has(sessionId)) return;
+    restoredSessions.current.add(sessionId);
+    let alive = true;
+    void sparApi
+      .active(sessionId)
+      .then(game => {
+        const current = stateRef.current;
+        if (!alive || !game || !current || current.id !== sessionId) return;
+        const prefixMatches =
+          current.startFen === game.startFen &&
+          game.moves.every((san, i) => current.moves[i] === san);
+        if (!prefixMatches) return;
+        setStored(prev =>
+          prev
+            ? prev
+            : {
+                sessionId,
+                // A casual game comes back paused so the bot doesn't move before you look.
+                status: game.mode === 'ranked' ? 'playing' : 'paused',
+                mode: game.mode,
+                playerColor: game.playerColor,
+                elo: game.botElo,
+                fogOfWar: game.fogOfWar,
+                startPly: game.startPly,
+                engineUsed: game.engines.at(-1) ?? 'maia3',
+                resigned: false,
+                record: game,
+              },
+        );
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [recording, sessionId, hasStored]);
+
   const start = useCallback(
-    (cfg: {
-      sessionId: string;
-      playerColor: PlayerColor;
-      elo: OpponentElo;
-      fogOfWar: boolean;
-      startPly: number;
-    }) => {
-      setDefaultElo(cfg.elo);
-      try {
-        window.localStorage.setItem(SPAR_ELO_STORAGE_KEY, String(cfg.elo));
-      } catch {
-        // Ignore storage errors.
-      }
+    async (cfg: SparStartOptions) => {
       setError(null);
+      const engine: OpponentEngineKind = maiaAvailable ? 'maia3' : 'fallback';
+      let game: SparGame | null = null;
+      if (recording) {
+        try {
+          const response = await sparApi.start({
+            mode: cfg.mode,
+            playerColor: cfg.playerColor,
+            ...(cfg.mode === 'casual' ? { botElo: cfg.elo, fogOfWar: cfg.fogOfWar } : {}),
+            sessionId: cfg.sessionId,
+            startFen: cfg.startFen,
+            moves: [...cfg.moves],
+            startPly: cfg.startPly,
+            engine,
+          });
+          game = response.game;
+          setRating(response.rating);
+        } catch (caught) {
+          if (cfg.mode === 'ranked') throw caught;
+          setError(
+            `This game isn't being recorded: ${caught instanceof Error ? caught.message : 'request failed'}`,
+          );
+        }
+      }
+      if (cfg.mode === 'casual') {
+        const saved = cfg.elo as OpponentElo;
+        if ((OPPONENT_ELOS as readonly number[]).includes(saved)) {
+          setDefaultElo(saved);
+          try {
+            window.localStorage.setItem(SPAR_ELO_STORAGE_KEY, String(saved));
+          } catch {
+            // Ignore storage errors.
+          }
+        }
+      }
+      if (game) {
+        restoredSessions.current.add(cfg.sessionId);
+        syncedKey.current = `${game.id}|${game.startFen}|${game.moves.join(' ')}`;
+      }
       setStored({
         sessionId: cfg.sessionId,
         status: 'playing',
-        playerColor: cfg.playerColor,
-        elo: cfg.elo,
-        fogOfWar: cfg.fogOfWar,
+        mode: cfg.mode,
+        playerColor: game?.playerColor ?? cfg.playerColor,
+        elo: game?.botElo ?? cfg.elo,
+        fogOfWar: game?.fogOfWar ?? cfg.fogOfWar,
         startPly: cfg.startPly,
-        engineUsed: maiaAvailable ? 'maia3' : 'fallback',
+        engineUsed: engine,
+        resigned: false,
+        record: game,
       });
     },
-    [maiaAvailable],
+    [maiaAvailable, recording],
   );
 
   const pauseForCoach = useCallback(() => {
     setError(null);
-    setStored(prev => (prev ? { ...prev, status: 'paused' } : null));
-  }, []);
+    setStored(prev => {
+      if (prev?.mode === 'ranked') return prev;
+      if (prev?.record?.status === 'playing') {
+        void writeRecord(prev.record.id, { action: 'pause' });
+      }
+      return prev ? { ...prev, status: 'paused' } : null;
+    });
+  }, [writeRecord]);
 
   const resume = useCallback(() => {
     setError(null);
     setStored(prev => (prev ? { ...prev, status: 'playing' } : null));
   }, []);
 
+  const resign = useCallback(async () => {
+    const current = stored;
+    if (!current || current.status === 'finished') return;
+    setError(null);
+    setStored(prev => (prev ? { ...prev, status: 'finished', resigned: true } : null));
+    const live = stateRef.current;
+    if (current.record?.status === 'playing') {
+      await writeRecord(current.record.id, {
+        ...(live && live.id === current.sessionId ? { moves: [...live.moves] } : {}),
+        action: 'resign',
+      });
+    }
+  }, [stored, writeRecord]);
+
   const end = useCallback(() => {
     setError(null);
-    setStored(null);
-  }, []);
+    setStored(prev => {
+      if (prev?.record?.status === 'playing' && prev.status !== 'finished') {
+        void writeRecord(prev.record.id, { action: 'end' });
+      }
+      return null;
+    });
+  }, [writeRecord]);
 
   const retry = useCallback(() => {
     setError(null);
@@ -268,9 +461,12 @@ export function useSparring(options: {
     defaultElo,
     thinking: isOpponentTurn && thinking,
     error,
+    rating,
+    refreshRating,
     start,
     pauseForCoach,
     resume,
+    resign,
     end,
     retry,
   };

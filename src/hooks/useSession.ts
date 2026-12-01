@@ -171,8 +171,11 @@ export type SessionController = {
   deleteSession: (id: string) => Promise<void>;
   /** Patches session state; rethrows on error so callers like LoadDialog can keep form state open. */
   patchState: (patch: Omit<SessionStatePatch, 'expectedVersion'>) => Promise<void>;
-  /** Creates a fresh session and loads a position/PGN into it (or reuses current if blank). */
-  loadIntoSession: (patch: Omit<SessionStatePatch, 'expectedVersion'>) => Promise<void>;
+  /**
+   * Creates a fresh session and loads a position/PGN into it (or reuses current if blank).
+   * Resolves to the id of the session it loaded into.
+   */
+  loadIntoSession: (patch: Omit<SessionStatePatch, 'expectedVersion'>) => Promise<string>;
   playMove: (from: Square, to: Square, promotion?: Promotion, branch?: boolean) => Promise<void>;
   playMoves: (moves: string[], branch?: boolean, atPly?: number, baseFen?: string) => Promise<void>;
   selectPly: (ply: number) => Promise<void>;
@@ -602,7 +605,7 @@ export function useSession(): SessionController {
         current.title.length === 0;
       if (isBlank) {
         await patchState(patch);
-        return;
+        return current.id;
       }
       const created = await sessionsApi.create();
       try {
@@ -616,6 +619,7 @@ export function useSession(): SessionController {
         setSessionUrl(updated.id);
         setSessionId(updated.id);
         setError(null);
+        return updated.id;
       } catch (caught) {
         await sessionsApi.remove(created.id, created.version).catch(() => {});
         throw caught;

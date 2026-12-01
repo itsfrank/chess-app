@@ -15,6 +15,14 @@ import type {
   SessionSummary,
   SessionWebhookRequest,
 } from '../shared/session';
+import type {
+  SparGame,
+  SparGamesResponse,
+  SparRating,
+  SparStartRequest,
+  SparUpdateRequest,
+  SparUpdateResponse,
+} from '../shared/spar';
 
 const sessionExpiredListeners = new Set<() => void>();
 
@@ -83,6 +91,31 @@ export const saveSettings = (changes: Partial<UserSettings>) =>
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(changes),
   });
+
+const jsonBody = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+/** Owner-only spar records and ranked rating. */
+export const sparApi = {
+  list: () => requestJson<SparGamesResponse>('/api/spar/games'),
+  rating: () => requestJson<SparRating>('/api/spar/rating'),
+  active: async (sessionId: string) =>
+    (
+      await requestJson<{ game: SparGame | null }>(
+        `/api/spar/games/active?sessionId=${encodeURIComponent(sessionId)}`,
+      )
+    ).game,
+  start: (body: SparStartRequest) =>
+    requestJson<SparUpdateResponse>('/api/spar/games', jsonBody('POST', body)),
+  update: (id: string, body: SparUpdateRequest) =>
+    requestJson<SparUpdateResponse>(
+      `/api/spar/games/${encodeURIComponent(id)}`,
+      jsonBody('PATCH', body),
+    ),
+};
 
 export const sessionsApi = {
   list: async () => (await requestJson<{ sessions: SessionSummary[] }>('/api/sessions')).sessions,

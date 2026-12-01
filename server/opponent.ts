@@ -4,7 +4,8 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Chess } from 'chess.js';
-import { OPPONENT_ELOS, type OpponentMoveResponse, type PlayerColor } from '../shared/protocol.ts';
+import type { OpponentMoveResponse, PlayerColor } from '../shared/protocol.ts';
+import { SPAR_ELO_LIMITS } from '../shared/spar.ts';
 import { STANDARD_START_FEN } from '../shared/session.ts';
 import { MAIA_DIR } from './config.ts';
 import { HttpError } from './http.ts';
@@ -61,7 +62,12 @@ export function parseOpponentRequest(input: unknown): ValidatedOpponentPosition 
   }
   const body = input as Record<string, unknown>;
   const elo = body.elo;
-  if (typeof elo !== 'number' || !(OPPONENT_ELOS as readonly number[]).includes(elo)) {
+  if (
+    typeof elo !== 'number' ||
+    !Number.isInteger(elo) ||
+    elo < SPAR_ELO_LIMITS.min ||
+    elo > SPAR_ELO_LIMITS.max
+  ) {
     throw new HttpError(400, 'Choose a supported opponent rating');
   }
   const playerColor = body.playerColor;

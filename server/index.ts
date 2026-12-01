@@ -13,6 +13,7 @@ import {
 import { MaiaOpponent } from './opponent.ts';
 import { SessionManager } from './sessions.ts';
 import { UserSettingsStore } from './settings.ts';
+import { SparStore } from './spar.ts';
 
 if (IS_PRODUCTION && process.env.DEV_AUTH_BYPASS === 'true') {
   console.warn('Ignoring DEV_AUTH_BYPASS=true in production; X-Auth-* headers remain required.');
@@ -29,12 +30,14 @@ const sessions = new SessionManager({
   allowLoopbackWebhooks: !IS_PRODUCTION,
 });
 const opponent = new MaiaOpponent();
+const spar = new SparStore(USERS_DIR);
 const staticDir = existsSync(join(STATIC_DIR, 'index.html')) ? STATIC_DIR : undefined;
 
 const server = createApp({
   settings,
   sessions,
   opponent,
+  spar,
   auth: { required: !DEV_AUTH_BYPASS },
   allowedOrigins: ALLOWED_ORIGINS,
   allowLoopbackOrigin: !IS_PRODUCTION && (DEV_AUTH_BYPASS || ALLOWED_ORIGINS.size === 0),

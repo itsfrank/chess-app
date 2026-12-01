@@ -3787,6 +3787,77 @@ main.is-resizing .sidebar-resizer::after {
   color: var(--canvas);
   filter: brightness(1.06);
 }
+.spar-mode-switch button {
+  padding: 6px 9px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.spar-rating-line strong {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.spar-rating-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+.spar-popover-warning {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--warning);
+}
+.spar-popover-actions .spar-start-btn:disabled {
+  opacity: 0.5;
+  filter: none;
+  cursor: default;
+}
+.spar-bar.is-ranked .spar-bar-title {
+  color: var(--gold);
+}
+.spar-rating-change {
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+.spar-bar-actions .spar-resign-confirm {
+  border-color: #dc5a5088;
+  background: #dc5a501f;
+  color: #f2b8b2;
+}
+.spar-bar-actions .spar-resign-confirm:hover {
+  border-color: #dc5a50;
+  color: #ffd9d5;
+}
+.load-spar-filter button {
+  padding: 3px 9px;
+  font-size: 13px;
+}
+.load-outcome.is-open {
+  color: var(--muted);
+  background: transparent;
+  border: 1px dashed var(--line-strong);
+}
+.load-spar-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #d9c48a1f;
+  color: var(--gold);
+  font-size: 11.5px;
+  font-weight: 600;
+  vertical-align: 1px;
+}
+.load-spar-delta {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.load-spar-delta.is-up {
+  color: #86b86b;
+}
+.load-spar-delta.is-down {
+  color: #e6958e;
+}
 .spar-bar-actions .spar-end-btn {
   border-color: transparent;
   background: transparent;

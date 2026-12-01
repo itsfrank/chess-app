@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { Chess } from 'chess.js';
 import type { ChesscomGame, PlayerColor } from '../../shared/protocol';
 import type { SessionState, SessionStatePatch } from '../../shared/session';
+import type { SparGame } from '../../shared/spar';
 import { fetchRecentChesscomGames } from '../chesscom';
 import { useAppContext } from '../settings';
+import { SparGamesTab, sparGamePatch } from './SparGamesTab';
 
-type LoadTab = 'chesscom' | 'pgn' | 'fen';
+type LoadTab = 'chesscom' | 'spar' | 'pgn' | 'fen';
 
 function buildPgn(state: SessionState): string {
   const game = new Chess(state.startFen);
@@ -37,7 +39,8 @@ export function LoadDialog({
   onLoad: (patch: Omit<SessionStatePatch, 'expectedVersion'>) => Promise<void>;
   onClose: () => void;
 }) {
-  const { settings, openSettings } = useAppContext();
+  const { me, settings, openSettings } = useAppContext();
+  const isOwner = me?.role === 'owner';
   const [tab, setTab] = useState<LoadTab>(settings.chesscomUsername ? 'chesscom' : 'pgn');
   const [pgn, setPgn] = useState('');
   const [fen, setFen] = useState('');
@@ -106,6 +109,18 @@ export function LoadDialog({
     }
   };
 
+  const loadSparGame = async (game: SparGame) => {
+    setSubmitting(true);
+    setError('');
+    try {
+      await onLoad(sparGamePatch(game));
+      onClose();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not load game.');
+      setSubmitting(false);
+    }
+  };
+
   const submitForm = async () => {
     setSubmitting(true);
     setError('');
@@ -161,6 +176,7 @@ export function LoadDialog({
             {(
               [
                 ['chesscom', 'Chess.com'],
+                ...(isOwner ? [['spar', 'Spar']] : []),
                 ['pgn', 'PGN'],
                 ['fen', 'FEN'],
               ] as [LoadTab, string][]
@@ -255,6 +271,10 @@ export function LoadDialog({
           </div>
         )}
 
+        {tab === 'spar' && isOwner && (
+          <SparGamesTab submitting={submitting} onLoadGame={game => void loadSparGame(game)} />
+        )}
+
         {(tab === 'pgn' || tab === 'fen') && (
           <form
             className="load-form"
@@ -333,7 +353,7 @@ export function LoadDialog({
             <button type="button" onClick={() => copyOut('pgn')}>
               {copied === 'pgn' ? 'Copied PGN' : 'Copy PGN'}
             </button>
-            {tab === 'chesscom' && (
+            {(tab === 'chesscom' || tab === 'spar') && (
               <button type="button" onClick={onClose}>
                 Close
               </button>

@@ -215,7 +215,19 @@ Grades a user's move attempt or manages the active Fog-of-War quiz (`expectedVer
 Powers **Spar & Coach** against local Maia3-5M (when installed on the server):
 
 - `GET /api/opponent/status` returns `{ maiaAvailable, elos }`.
-- `POST /api/opponent/move` accepts `{ startFen?, moves, fen, playerColor, elo }` and returns `{ move, san, fen, engine: "maia3" }` (`503 MAIA_UNAVAILABLE` when Maia3 is not installed; the browser seamlessly falls back to Lichess + Stockfish).
+- `POST /api/opponent/move` accepts `{ startFen?, moves, fen, playerColor, elo }` (`elo` is any whole number from 600 to 2600) and returns `{ move, san, fen, engine: "maia3" }` (`503 MAIA_UNAVAILABLE` when Maia3 is not installed; the browser seamlessly falls back to Lichess + Stockfish).
+
+<!-- owner-only -->
+
+### `GET /api/spar/games` & `GET /api/spar/rating` (owner only)
+
+The owner's recorded spar games (members get `403 OWNER_ONLY`). Use these to review the user's games against the sparring bot; the browser writes them, so agents should only read.
+
+- `GET /api/spar/games` returns `{ rating, games }`, newest first. `rating` is `{ rating, rd, volatility, games, provisional, nextBotElo, lastRankedColor }` (Glicko-2, starting at 1500).
+- Each game has `mode` (`casual` | `ranked`), `rated`, `status` (`playing` | `finished`), `playerColor`, `botElo`, `engines`, `startFen`, `moves` (SAN from `startFen`; the first `startPly` were played before the spar began), `moveTimes` (epoch ms for each move from `startPly`), `takebacks`, `coachPauses`, `startedAt`, `endedAt`, `result` (`1-0` | `0-1` | `1/2-1/2` | `*`), `termination` (`checkmate`, `stalemate`, `repetition`, `fifty-move`, `insufficient`, `resigned`, `abandoned`, `ended`), and for ranked games `rating: { before, after? }`.
+- Ranked games start from the initial position, keep the eval hidden, and allow no takebacks or coach pauses; resigning (or abandoning by starting another game) is a loss.
+
+<!-- /owner-only -->
 
 ### `PUT /api/sessions/:id/webhook` & `DELETE /api/sessions/:id/webhook`
 

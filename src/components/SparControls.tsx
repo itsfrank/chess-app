@@ -1,7 +1,47 @@
 import { useEffect, useRef, useState } from 'react';
 import { OPPONENT_ELOS, type OpponentElo, type PlayerColor } from '../../shared/protocol';
+import {
+  resolveSparColor,
+  type SparColorChoice,
+  type SparMode,
+  type SparRating,
+} from '../../shared/spar';
 import type { ActiveSpar } from '../hooks/useSparring';
 import { Icon } from './Icon';
+
+const MODE_STORAGE_KEY = 'chess-app.sparMode';
+const RANKED_COLOR_STORAGE_KEY = 'chess-app.sparRankedColor';
+
+function readStored<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw && (allowed as readonly string[]).includes(raw)) return raw as T;
+  } catch {
+    // Ignore storage errors.
+  }
+  return fallback;
+}
+
+function writeStored(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export type SparStartChoice = {
+  mode: SparMode;
+  playerColor: PlayerColor;
+  /** Casual: the chosen rating. Ranked: the server sets it from your rating. */
+  elo: number;
+  fogOfWar: boolean;
+};
+
+/** "1540 ±80" with a provisional marker while the rating is still settling. */
+export function formatSparRating(rating: Pick<SparRating, 'rating' | 'rd' | 'provisional'>) {
+  return `${Math.round(rating.rating)}${rating.provisional ? '?' : ''} ±${Math.round(rating.rd)}`;
+}
 
 /**
  * Toolbar button + compact popover for launching a Spar & Coach game against Maia3
@@ -14,6 +54,10 @@ export function SparMenuButton({
   maiaAvailable,
   isActive,
   disabled,
+  canRank,
+  rating,
+  rankedInProgress,
+  onOpen,
   onStart,
 }: {
   defaultColor: PlayerColor;
@@ -22,12 +66,30 @@ export function SparMenuButton({
   maiaAvailable: boolean | null;
   isActive: boolean;
   disabled: boolean;
-  onStart: (options: { playerColor: PlayerColor; elo: OpponentElo; fogOfWar: boolean }) => void;
+  /** Owner only: ranked play against a bot matched to your rating. */
+  canRank: boolean;
+  rating: SparRating | null;
+  /** An unfinished ranked game exists; starting another resigns it. */
+  rankedInProgress: boolean;
+  onOpen: () => void;
+  onStart: (options: SparStartChoice) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<SparMode>(() =>
+    canRank ? readStored<SparMode>(MODE_STORAGE_KEY, ['casual', 'ranked'], 'casual') : 'casual',
+  );
   const [playerColor, setPlayerColor] = useState<PlayerColor>(defaultColor);
+  const [rankedColor, setRankedColor] = useState<SparColorChoice>(() =>
+    readStored<SparColorChoice>(
+      RANKED_COLOR_STORAGE_KEY,
+      ['white', 'black', 'alternate'],
+      'alternate',
+    ),
+  );
   const [elo, setElo] = useState<OpponentElo>(defaultElo);
   const [fogOfWar, setFogOfWar] = useState(true);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState('');
   const wrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -50,8 +112,43 @@ export function SparMenuButton({
     if (!open) {
       setPlayerColor(defaultColor);
       setElo(defaultElo);
+      setStartError('');
+      onOpen();
     }
     setOpen(v => !v);
+  };
+
+  const ranked = canRank && mode === 'ranked';
+  const rankedBlocked = ranked && maiaAvailable === false;
+  const chooseMode = (next: SparMode) => {
+    setMode(next);
+    writeStored(MODE_STORAGE_KEY, next);
+  };
+  const chooseRankedColor = (next: SparColorChoice) => {
+    setRankedColor(next);
+    writeStored(RANKED_COLOR_STORAGE_KEY, next);
+  };
+
+  const submit = async () => {
+    setStarting(true);
+    setStartError('');
+    try {
+      await onStart(
+        ranked
+          ? {
+              mode: 'ranked',
+              playerColor: resolveSparColor(rankedColor, rating?.lastRankedColor ?? null),
+              elo: rating?.nextBotElo ?? 1500,
+              fogOfWar: true,
+            }
+          : { mode: 'casual', playerColor, elo, fogOfWar },
+      );
+      setOpen(false);
+    } catch (caught) {
+      setStartError(caught instanceof Error ? caught.message : 'Could not start the game.');
+    } finally {
+      setStarting(false);
+    }
   };
 
   return (
@@ -79,56 +176,114 @@ export function SparMenuButton({
             </span>
           </div>
 
-          <p className="spar-popover-sub">
-            Start from <code>{positionLabel}</code>. Pause anytime to unlock eval &amp; ask your
-            coach.
-          </p>
-
-          <div className="spar-field">
-            <span className="label">Play as</span>
-            <div className="spar-segmented" role="group" aria-label="Play as">
-              <button
-                type="button"
-                aria-pressed={playerColor === 'white'}
-                onClick={() => setPlayerColor('white')}
-              >
-                White
+          {canRank && (
+            <div className="spar-segmented spar-mode-switch" role="group" aria-label="Game type">
+              <button type="button" aria-pressed={!ranked} onClick={() => chooseMode('casual')}>
+                Casual
               </button>
-              <button
-                type="button"
-                aria-pressed={playerColor === 'black'}
-                onClick={() => setPlayerColor('black')}
-              >
-                Black
+              <button type="button" aria-pressed={ranked} onClick={() => chooseMode('ranked')}>
+                Ranked
               </button>
             </div>
-          </div>
+          )}
 
-          <div className="spar-field">
-            <span className="label">Opponent strength</span>
-            <div className="spar-elo-pills" role="group" aria-label="Opponent Elo">
-              {OPPONENT_ELOS.map(rating => (
-                <button
-                  key={rating}
-                  type="button"
-                  aria-pressed={elo === rating}
-                  onClick={() => setElo(rating)}
-                >
-                  {rating}
-                </button>
-              ))}
-            </div>
-          </div>
+          {ranked ? (
+            <>
+              <p className="spar-popover-sub">
+                A new game from the start against Maia3 at your rating. Eval stays hidden, and
+                there&rsquo;s no takeback or coach until it&rsquo;s over: resign to get help.
+              </p>
+              <div className="spar-rating-line">
+                <span className="label">Your rating</span>
+                <strong>{rating ? formatSparRating(rating) : '…'}</strong>
+                <span className="spar-rating-meta">
+                  {rating
+                    ? `${rating.games} rated game${rating.games === 1 ? '' : 's'} · bot ${rating.nextBotElo}`
+                    : ''}
+                </span>
+              </div>
+              <div className="spar-field">
+                <span className="label">Play as</span>
+                <div className="spar-segmented" role="group" aria-label="Play as">
+                  {(['white', 'black', 'alternate'] as const).map(choice => (
+                    <button
+                      key={choice}
+                      type="button"
+                      aria-pressed={rankedColor === choice}
+                      onClick={() => chooseRankedColor(choice)}
+                    >
+                      {choice === 'white' ? 'White' : choice === 'black' ? 'Black' : 'Alternate'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {rankedBlocked && (
+                <p className="spar-popover-warning">
+                  Maia3 isn&rsquo;t available on this server, so ranked games are off.
+                </p>
+              )}
+            </>
+          ) : (
+            <>
+              <p className="spar-popover-sub">
+                Start from <code>{positionLabel}</code>. Pause anytime to unlock eval &amp; ask your
+                coach.
+              </p>
 
-          <label className="switch-label spar-fog-toggle">
-            <input
-              type="checkbox"
-              className="switch"
-              checked={fogOfWar}
-              onChange={event => setFogOfWar(event.target.checked)}
-            />
-            Hide eval &amp; engine while playing
-          </label>
+              <div className="spar-field">
+                <span className="label">Play as</span>
+                <div className="spar-segmented" role="group" aria-label="Play as">
+                  <button
+                    type="button"
+                    aria-pressed={playerColor === 'white'}
+                    onClick={() => setPlayerColor('white')}
+                  >
+                    White
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={playerColor === 'black'}
+                    onClick={() => setPlayerColor('black')}
+                  >
+                    Black
+                  </button>
+                </div>
+              </div>
+
+              <div className="spar-field">
+                <span className="label">Opponent strength</span>
+                <div className="spar-elo-pills" role="group" aria-label="Opponent Elo">
+                  {OPPONENT_ELOS.map(value => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={elo === value}
+                      onClick={() => setElo(value)}
+                    >
+                      {value}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label className="switch-label spar-fog-toggle">
+                <input
+                  type="checkbox"
+                  className="switch"
+                  checked={fogOfWar}
+                  onChange={event => setFogOfWar(event.target.checked)}
+                />
+                Hide eval &amp; engine while playing
+              </label>
+            </>
+          )}
+
+          {rankedInProgress && (
+            <p className="spar-popover-warning">
+              Starting a new game resigns your unfinished ranked game.
+            </p>
+          )}
+          {startError && <p className="spar-popover-warning">{startError}</p>}
 
           <div className="spar-popover-actions">
             <button type="button" onClick={() => setOpen(false)}>
@@ -137,12 +292,10 @@ export function SparMenuButton({
             <button
               type="button"
               className="spar-start-btn"
-              onClick={() => {
-                setOpen(false);
-                onStart({ playerColor, elo, fogOfWar });
-              }}
+              disabled={starting || rankedBlocked || (ranked && !rating)}
+              onClick={() => void submit()}
             >
-              Start sparring
+              {ranked ? 'Play ranked' : 'Start sparring'}
             </button>
           </div>
         </div>
@@ -151,9 +304,19 @@ export function SparMenuButton({
   );
 }
 
+/** Rating change for a finished ranked game, e.g. "1512 (−14)". */
+function ratingChange(spar: ActiveSpar): string | null {
+  const rating = spar.record?.rating;
+  if (spar.mode !== 'ranked' || !rating) return null;
+  if (!spar.record?.rated) return 'unrated';
+  if (!rating.after) return null;
+  const delta = Math.round(rating.after.rating) - Math.round(rating.before.rating);
+  return `${Math.round(rating.after.rating)} (${delta >= 0 ? '+' : '−'}${Math.abs(delta)})`;
+}
+
 /**
- * Sleek live status bar shown directly beneath the board during an active, paused, or finished
- * Spar & Coach game with 1-click "Pause & Coach", "Resume", "Takeback", and "Review" actions.
+ * Live status bar under the board during a Spar & Coach game. Casual games offer Takeback,
+ * Pause & Coach and Resign; ranked games only Resign, which unlocks the coach.
  */
 export function SparBar({
   spar,
@@ -165,6 +328,7 @@ export function SparBar({
   onResume,
   onTakeback,
   onRetry,
+  onResign,
   onAskCoachReview,
   onEnd,
 }: {
@@ -177,17 +341,23 @@ export function SparBar({
   onResume: () => void;
   onTakeback: () => void;
   onRetry: () => void;
+  onResign: () => void;
   onAskCoachReview: () => void;
   onEnd: () => void;
 }) {
+  const [confirmingResign, setConfirmingResign] = useState(false);
   const engineName = spar.engineUsed === 'maia3' ? 'Maia3' : 'Human-like';
   const isPlaying = spar.status === 'playing';
   const isPaused = spar.status === 'paused';
   const isFinished = spar.status === 'finished';
+  const ranked = spar.mode === 'ranked';
+  const opponent = `${engineName} ${spar.elo}`;
+  const outcome = spar.resigned ? 'You resigned' : resultText || opponent;
+  const change = isFinished ? ratingChange(spar) : null;
 
   return (
     <div
-      className={`spar-bar is-${spar.status}`}
+      className={`spar-bar is-${spar.status} ${ranked ? 'is-ranked' : ''}`}
       role="region"
       aria-label="Sparring session controls"
     >
@@ -195,10 +365,10 @@ export function SparBar({
         <i className={`spar-dot ${thinking ? 'is-thinking' : ''}`} aria-hidden="true" />
         <strong className="spar-bar-title">
           {isPaused
-            ? `Paused · ${engineName} ${spar.elo}`
+            ? `Paused · ${opponent}`
             : isFinished
-              ? `Game over · ${resultText || `${engineName} ${spar.elo}`}`
-              : `vs ${engineName} ${spar.elo}`}
+              ? `Game over · ${outcome}`
+              : `${ranked ? 'Ranked · ' : ''}vs ${opponent}`}
         </strong>
         {error ? (
           <span className="spar-bar-error">{error}</span>
@@ -206,6 +376,8 @@ export function SparBar({
           <span className="spar-bar-meta">thinking…</span>
         ) : isPaused ? (
           <span className="spar-bar-meta">eval unlocked</span>
+        ) : change ? (
+          <span className="spar-bar-meta spar-rating-change">{change}</span>
         ) : null}
       </div>
 
@@ -215,12 +387,12 @@ export function SparBar({
             Retry
           </button>
         )}
-        {isPlaying && canTakeback && (
+        {isPlaying && !ranked && canTakeback && (
           <button type="button" onClick={onTakeback} title="Take back your last move">
             Takeback
           </button>
         )}
-        {isPlaying && (
+        {isPlaying && !ranked && (
           <button
             type="button"
             className="spar-coach-btn"
@@ -237,14 +409,42 @@ export function SparBar({
             Resume spar
           </button>
         )}
+        {!isFinished &&
+          (confirmingResign ? (
+            <>
+              <button
+                type="button"
+                className="spar-resign-confirm"
+                onClick={() => {
+                  setConfirmingResign(false);
+                  onResign();
+                }}
+              >
+                Resign{ranked ? ' (counts as a loss)' : ''}
+              </button>
+              <button type="button" onClick={() => setConfirmingResign(false)}>
+                Keep playing
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              title={ranked ? 'Resign to unlock the eval and your coach' : 'Resign this game'}
+              onClick={() => setConfirmingResign(true)}
+            >
+              Resign
+            </button>
+          ))}
         {isFinished && (
           <button type="button" className="spar-coach-btn" onClick={onAskCoachReview}>
             Review with coach
           </button>
         )}
-        <button type="button" className="spar-end-btn" onClick={onEnd}>
-          End
-        </button>
+        {(!ranked || isFinished) && (
+          <button type="button" className="spar-end-btn" onClick={onEnd}>
+            End
+          </button>
+        )}
       </div>
     </div>
   );

@@ -10,16 +10,26 @@ import { MaiaOpponent } from './opponent.ts';
 import { isAllowedOrigin } from './origin.ts';
 import { parseActorFilter, parseEventTypes, parseWaitParam, SessionManager } from './sessions.ts';
 import { UserSettingsStore } from './settings.ts';
+import { SparStore } from './spar.ts';
 import { serveStatic } from './static.ts';
 
 const HELP_MD_PATH = fileURLToPath(new URL('./help.md', import.meta.url));
 const HELP_MD = readFileSync(HELP_MD_PATH, 'utf8');
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const OWNER_ONLY_SECTION = /<!-- owner-only -->\n?([\s\S]*?)<!-- \/owner-only -->\n*/g;
+
+/** The help markdown for `role`: owner-only sections are kept for the owner and dropped otherwise. */
+export function helpForRole(markdown: string, role: AuthUser['role']): string {
+  return markdown.replace(OWNER_ONLY_SECTION, (_, body: string) =>
+    role === 'owner' ? `${body.trimEnd()}\n\n` : '',
+  );
+}
 
 export type AppOptions = {
   settings?: UserSettingsStore;
   sessions?: SessionManager;
   opponent?: MaiaOpponent;
+  spar?: SparStore;
   /** Forward-auth settings; defaults to dev-bypass in direct unit tests unless specified. */
   auth?: AuthOptions;
   /** Extra allowed browser origins (e.g. `https://chess.frk.gg`). */
@@ -37,6 +47,7 @@ export function createApp(options: AppOptions = {}): Server {
   const settings = options.settings ?? new UserSettingsStore();
   const sessions = options.sessions ?? new SessionManager();
   const opponent = options.opponent ?? new MaiaOpponent();
+  const spar = options.spar ?? new SparStore();
   const auth: AuthOptions = options.auth ?? { required: false };
   const allowedOrigins = options.allowedOrigins;
   const allowLoopbackOrigin = options.allowLoopbackOrigin ?? true;
@@ -48,6 +59,13 @@ export function createApp(options: AppOptions = {}): Server {
   const requireSessionMethod = (user: AuthUser) => {
     if (user.authMethod !== 'session') {
       throw new HttpError(403, 'This action requires a browser session', 'SESSION_ONLY');
+    }
+  };
+
+  /** Spar records and ranked play are for the account owner only. */
+  const requireOwner = (user: AuthUser) => {
+    if (user.role !== 'owner') {
+      throw new HttpError(403, 'Spar records are only available to the owner', 'OWNER_ONLY');
     }
   };
 
@@ -260,7 +278,7 @@ export function createApp(options: AppOptions = {}): Server {
           'Content-Type': 'text/markdown; charset=utf-8',
           'Cache-Control': 'no-cache',
         })
-        .end(helpMarkdown);
+        .end(helpForRole(helpMarkdown, authUser.role));
       return;
     }
 
@@ -327,6 +345,26 @@ export function createApp(options: AppOptions = {}): Server {
 
     if (method === 'POST' && pathname === '/api/opponent/move') {
       void json(res, async signal => opponent.move(await readJson(req), signal));
+      return;
+    }
+
+    if (pathname === '/api/spar/games' || pathname.startsWith('/api/spar/')) {
+      void json(res, async () => {
+        requireOwner(authUser);
+        const [, , , resource, id, extra] = pathname.split('/');
+        if (extra) throw new HttpError(404, 'Not found');
+        if (resource === 'rating' && !id && method === 'GET') return spar.rating(authUser.id);
+        if (resource !== 'games') throw new HttpError(404, 'Not found');
+        if (!id) {
+          if (method === 'GET') return spar.list(authUser.id);
+          if (method === 'POST') return spar.start(authUser.id, await readJson(req));
+        } else if (id === 'active' && method === 'GET') {
+          return { game: spar.active(authUser.id, parsed.searchParams.get('sessionId') ?? '') };
+        } else if (method === 'PATCH') {
+          return spar.update(authUser.id, id, await readJson(req));
+        }
+        throw new HttpError(404, 'Not found');
+      });
       return;
     }
 
