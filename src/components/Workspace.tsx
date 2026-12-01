@@ -84,6 +84,7 @@ function boardAnchorKey(state: {
 const LEGACY_SIDEBAR_STORAGE_KEY = 'chess-app.sidebarWidth';
 const WORKSPACE_STORAGE_KEY = 'chess-app.workspaceWidth';
 const BOARD_SIZE_STORAGE_KEY = 'chess-app.boardSize';
+const EVAL_COLLAPSED_STORAGE_KEY = 'chess-app.evalBarCollapsed';
 /** Smallest sidebar; matches the `280px` terms in layout.css. */
 const MIN_SIDEBAR_WIDTH = 280;
 /** Smallest board the size controls allow; matches the `max(280px, …)` floor in layout.css. */
@@ -210,6 +211,24 @@ export function Workspace() {
     readSavedSize(BOARD_SIZE_STORAGE_KEY, MIN_BOARD_SIZE),
   );
   useEffect(() => persistSize(LEGACY_SIDEBAR_STORAGE_KEY, null), []);
+  /** Hides the eval bar so the board takes its gutter. */
+  const [evalCollapsed, setEvalCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem(EVAL_COLLAPSED_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleEvalCollapsed = () =>
+    setEvalCollapsed(collapsed => {
+      try {
+        if (collapsed) window.localStorage.removeItem(EVAL_COLLAPSED_STORAGE_KEY);
+        else window.localStorage.setItem(EVAL_COLLAPSED_STORAGE_KEY, '1');
+      } catch {
+        // Ignore storage errors (private mode / quota).
+      }
+      return !collapsed;
+    });
   /** Divider drag (moves the board/sidebar boundary) or outer-edge drag (total width). */
   const dragRef = useRef<
     | { kind: 'split'; startX: number; split: LayoutSplit; latest: number | null }
@@ -1614,7 +1633,7 @@ export function Workspace() {
     <main
       className={`agent ${showEvalChart ? 'has-eval-chart' : ''} ${
         activeLine || activeProseLine || spar.active ? 'has-sideline' : ''
-      } ${workspaceWidth !== null ? 'has-workspace-width' : ''} ${resizing ? 'is-resizing' : ''} ${resizingBoard ? 'is-resizing-board' : ''}`}
+      } ${workspaceWidth !== null ? 'has-workspace-width' : ''} ${resizing ? 'is-resizing' : ''} ${resizingBoard ? 'is-resizing-board' : ''} ${evalCollapsed ? 'eval-collapsed' : ''}`}
       style={mainStyle}
     >
       <div className="workspace">
@@ -1654,6 +1673,18 @@ export function Workspace() {
             />
 
             <div className="player">
+              <button
+                type="button"
+                className="eval-toggle"
+                aria-expanded={!evalCollapsed}
+                aria-label={evalCollapsed ? 'Show evaluation bar' : 'Hide evaluation bar'}
+                title={evalCollapsed ? 'Show evaluation bar' : 'Hide evaluation bar'}
+                onClick={toggleEvalCollapsed}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d={evalCollapsed ? 'm9 5 7 7-7 7' : 'm15 5-7 7 7 7'} />
+                </svg>
+              </button>
               {seat(flipped ? 'black' : 'white')}
               <strong className="game-status" role="status">
                 {statusText}

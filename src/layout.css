@@ -102,6 +102,29 @@ main.moves-open {
 .eval-bar {
   width: 26px;
 }
+/* Collapsed eval bar: the board takes its gutter; the toggle moves into the player row. */
+main.eval-collapsed {
+  --gutter: 0px;
+}
+main.eval-collapsed .eval-bar {
+  display: none;
+}
+main.eval-collapsed .board-and-eval {
+  gap: 0;
+}
+.player:has(> .eval-toggle) {
+  position: relative;
+}
+.player > .eval-toggle {
+  position: absolute;
+  left: calc(-1 * var(--gutter));
+  width: 26px;
+}
+main.eval-collapsed .player > .eval-toggle {
+  position: static;
+  width: 22px;
+  margin-right: -4px;
+}
 .board-wrap {
   width: var(--board);
 }
