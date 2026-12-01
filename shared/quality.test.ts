@@ -38,6 +38,32 @@ describe('move quality classifier', () => {
     expect(reviewMove('e4', 'white', cp(300, 'e4', 260), cp(300)).quality.id).toBe('best');
   });
 
+  it('never calls a move that slows down a forced mate Best', () => {
+    const mate = (value: number, best = 'Re8+'): PositionEval => ({
+      evaluation: { type: 'mate', value },
+      best,
+    });
+    const delivered = (winner: PlayerColor): PositionEval => ({
+      evaluation: { type: 'mate', value: 0, winner },
+      best: null,
+    });
+    // White has mate in 3; after a move, Black is to move and mate counts one fewer White move.
+    expect(reviewMove('Qg6', 'white', mate(3), mate(2)).quality.id).toBe('best');
+    expect(reviewMove('Qg6', 'white', mate(3), mate(3)).quality.id).toBe('excellent');
+    expect(reviewMove('Qg6', 'white', mate(3), mate(4)).quality.id).toBe('excellent');
+    expect(reviewMove('Qg6', 'white', mate(3), mate(6)).quality.id).toBe('good');
+    expect(reviewMove('Qg6', 'white', mate(1), delivered('white')).quality.id).toBe('best');
+    expect(reviewMove('Qg6', 'white', mate(2), delivered('white')).quality.id).toBe('best');
+    // Black to move with mate in 2 (negative = Black mates).
+    expect(reviewMove('Qg2', 'black', mate(-2), mate(-1)).quality.id).toBe('best');
+    expect(reviewMove('Qg2', 'black', mate(-2), mate(-3)).quality.id).toBe('excellent');
+    // The defender: getting mated sooner than the best defence allows is not Best either.
+    expect(reviewMove('Kh8', 'black', mate(3), mate(3)).quality.id).toBe('best');
+    expect(reviewMove('Kh8', 'black', mate(3), mate(2)).quality.id).toBe('excellent');
+    // The engine's own move keeps its label even if a later search counts the mate differently.
+    expect(reviewMove('Re8+', 'white', mate(3), mate(3)).quality.id).toBe('best');
+  });
+
   it('reviews full games with Book prefix, error cutoff, and recapture guard', () => {
     const moves = ['e4', 'e5', 'Qh5', 'Nc6', 'Bc4', 'Nf6'];
     const evals: PositionEval[] = [

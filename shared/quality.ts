@@ -57,6 +57,36 @@ const GREAT_GAP = 10;
 const PIECE_VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 
 /**
+ * Moves the mover needs to deliver mate (positive) or has until it is mated (negative), counted
+ * from the position before its move; null without a forced mate. `afterMove` evaluations come
+ * from the opponent's turn, so a winning mate there needs the move just played added back.
+ */
+function mateMoves(evaluation: Evaluation, mover: PlayerColor, afterMove: boolean): number | null {
+  if (evaluation.type !== 'mate') return null;
+  const forMover =
+    evaluation.value === 0
+      ? evaluation.winner === mover
+        ? 1
+        : -1
+      : mover === 'white'
+        ? evaluation.value
+        : -evaluation.value;
+  return afterMove && forMover > 0 && evaluation.value !== 0 ? forMover + 1 : forMover;
+}
+
+/**
+ * How many moves a forced mate was slowed down by the move (the winner taking longer, or the
+ * loser getting mated sooner). Winning chances can't see this: every forced mate counts as 100.
+ */
+function mateDelay(mover: PlayerColor, before: PositionEval, after: PositionEval): number {
+  const was = mateMoves(before.evaluation, mover, false);
+  const is = mateMoves(after.evaluation, mover, true);
+  if (was === null || is === null || Math.sign(was) !== Math.sign(is)) return 0;
+  // Either way the count rises: the win takes more moves, or the loss (negative) comes sooner.
+  return Math.max(0, is - was);
+}
+
+/**
  * Labels the move `san`, given the engine's verdicts on the positions before
  * and after it. An `obvious` move, such as taking back, is never Great.
  */
@@ -73,10 +103,16 @@ export function reviewMove(
   const loss = san === before.best ? 0 : Math.max(0, was - is);
   // Great: the engine's move, when every alternative was a mistake and it had to be found.
   const onlyMove = !!before.second && !obvious && was - side(winChance(before.second)) > GREAT_GAP;
-  const quality =
+  let quality =
     san !== before.best
       ? QUALITIES.find(q => q.maxLoss > 0 && loss <= q.maxLoss)!
       : QUALITIES.find(q => q.id === (onlyMove ? 'great' : 'best'))!;
+  // A slower forced mate is never Best: one or two moves slower is Excellent, more is Good.
+  const delay = san === before.best ? 0 : mateDelay(mover, before, after);
+  if (delay > 0) {
+    const floor = QUALITIES.findIndex(q => q.id === (delay <= 2 ? 'excellent' : 'good'));
+    quality = QUALITIES[Math.max(QUALITIES.indexOf(quality), floor)]!;
+  }
   return { quality, loss, before: was, after: is, best: before.best, accuracy: moveAccuracy(loss) };
 }
 
