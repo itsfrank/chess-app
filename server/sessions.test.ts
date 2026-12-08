@@ -8,15 +8,45 @@ import { SessionManager } from './sessions.ts';
 const CUSTOM_FEN = 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3';
 
 describe('SessionManager', () => {
-  it('isolates sessions per user and enforces hard cap without silent eviction', () => {
+  it('isolates sessions per user', () => {
     const manager = new SessionManager({ maxSessionsPerUser: 2 });
     const s1 = manager.create('u1', { title: 'One' });
-    manager.create('u1', { title: 'Two' });
-    expect(() => manager.create('u1')).toThrow(/Session limit/);
-
     expect(() => manager.get('u2', s1.id)).toThrow(/not found/i);
     expect(manager.list('u2')).toEqual([]);
+    expect(manager.list('u1')).toHaveLength(1);
+  });
+
+  it('deletes the least recently changed idle session at the limit', async () => {
+    const manager = new SessionManager({ maxSessionsPerUser: 2 });
+    const tick = () => new Promise(resolve => setTimeout(resolve, 5));
+    const one = manager.create('u1', { title: 'One' });
+    await tick();
+    const two = manager.create('u1', { title: 'Two' });
+    await tick();
+    // Changing One makes Two the least recently used.
+    manager.playMove('u1', one.id, { expectedVersion: 1, san: 'e4' }, 'user');
+    await tick();
+    const three = manager.create('u1', { title: 'Three' });
+    expect(manager.list('u1').map(s => s.id)).toEqual([three.id, one.id]);
+    expect(() => manager.get('u1', two.id)).toThrow(/not found/i);
+    // Other users' sessions are never touched.
+    manager.create('u2');
     expect(manager.list('u1')).toHaveLength(2);
+  });
+
+  it('never deletes a session that is open, and refuses when all of them are', () => {
+    const manager = new SessionManager({ maxSessionsPerUser: 2 });
+    const one = manager.create('u1', { title: 'One' });
+    const two = manager.create('u1', { title: 'Two' });
+    const close1 = manager.subscribe('u1', one.id, { send: () => {}, close: () => {} });
+    manager.create('u1', { title: 'Three' });
+    expect(() => manager.get('u1', two.id)).toThrow(/not found/i);
+    expect(manager.get('u1', one.id).id).toBe(one.id);
+    const three = manager.list('u1').find(s => s.title === 'Three')!;
+    const close3 = manager.subscribe('u1', three.id, { send: () => {}, close: () => {} });
+    expect(() => manager.create('u1')).toThrow(/Session limit/);
+    close1();
+    close3();
   });
 
   it('requires expectedVersion and leaves state untouched on illegal moves or persist errors', () => {

@@ -213,10 +213,20 @@ export class SessionManager {
 
   create(userId: string, raw?: unknown): SessionState {
     const map = this.loadUser(userId);
+    // At the limit, make room by deleting the least recently changed sessions that nobody has
+    // open (no browser stream or agent wait).
+    if (map.size >= this.maxSessionsPerUser) {
+      const idle = [...map.values()]
+        .filter(live => live.listeners.size === 0 && live.waiters.size === 0)
+        .sort((a, b) => a.data.updatedAt.localeCompare(b.data.updatedAt));
+      for (const live of idle.slice(0, map.size - this.maxSessionsPerUser + 1)) {
+        this.discard(userId, live);
+      }
+    }
     if (map.size >= this.maxSessionsPerUser) {
       throw new HttpError(
         409,
-        `Session limit (${this.maxSessionsPerUser}) reached. Delete an unused session in the UI first.`,
+        `Session limit (${this.maxSessionsPerUser}) reached and every session is open somewhere. Close or delete one first.`,
         'SESSION_LIMIT_REACHED',
       );
     }
@@ -282,7 +292,13 @@ export class SessionManager {
   remove(userId: string, sessionId: string, expectedVersion: number): { deleted: true } {
     const live = this.requireOwned(userId, sessionId);
     this.assertVersion(live, expectedVersion);
+    this.discard(userId, live);
+    return { deleted: true };
+  }
 
+  /** Deletes a session's file and memory, waking its waiters and closing its streams. */
+  private discard(userId: string, live: LiveSession) {
+    const sessionId = live.data.id;
     if (live.agentStatusTimer) {
       clearTimeout(live.agentStatusTimer);
       live.agentStatusTimer = null;
@@ -296,8 +312,6 @@ export class SessionManager {
     live.waiters.clear();
     for (const listener of [...live.listeners]) listener.close();
     live.listeners.clear();
-
-    return { deleted: true };
   }
 
   /** Atomically applies any subset of state fields, persisting before updating memory or broadcasting. */
