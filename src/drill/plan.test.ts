@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { board, hints, legalMove, plan, transition, type Book, type Question } from './plan';
+import {
+  board,
+  hints,
+  moveEffects,
+  legalMove,
+  plan,
+  transition,
+  type Book,
+  type Question,
+} from './plan';
 import { validPosition } from './study';
 import { DEFAULT_POSITION } from 'chess.js';
 function question(path: string, san: string): Question {
@@ -65,5 +74,13 @@ describe('drill traversal', () => {
     expect(validPosition(DEFAULT_POSITION)).toBe(DEFAULT_POSITION);
     expect(() => validPosition('8/8/8/8/8/8/1k6/K7 w - - 0 1')).toThrow();
     expect(() => validPosition('8/8/8/8/8/8/7k/K7 w K - 0 1')).toThrow();
+  });
+});
+
+describe('post-correction feedback', () => {
+  it('shows the new target when no rule is available', () => {
+    expect(moveEffects(question('e4', 'c5'))).toContain('d4');
+    expect(moveEffects(question('e4 c5 Nf3 Nc6 d4', 'cxd4'))).toContain('capture the pawn on d4');
+    expect(moveEffects(question('e4 e5 Nf3 Nc6', 'Bb5'))).toContain('knight on c6');
   });
 });

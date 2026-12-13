@@ -44,18 +44,61 @@ export function Piece({ code }: { code: string }) {
     </span>
   );
 }
-export function Moves({ game, jump }: { game: Chess; jump?: (ply: number) => void }) {
+export function useHistoryKeys(enabled: boolean, navigate: (direction: number) => void) {
+  useEffect(() => {
+    if (!enabled) return;
+    function key(event: KeyboardEvent) {
+      const target = event.target;
+      if (
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.defaultPrevented ||
+        (target instanceof HTMLElement &&
+          (target.isContentEditable || target.closest('textarea, input, select, [role=dialog]')))
+      )
+        return;
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      navigate(event.key === 'ArrowLeft' ? -1 : 1);
+    }
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  });
+}
+export function Moves({
+  game,
+  jump,
+  ply,
+}: {
+  game: Chess;
+  jump?: (ply: number) => void;
+  ply?: number;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const moves = game.history({ verbose: true });
   useEffect(() => {
     const el = ref.current;
-    if (el) el.scrollLeft = el.scrollWidth;
-  }, [moves.length]);
+    if (!el) return;
+    if (ply === undefined || ply === moves.length) el.scrollLeft = el.scrollWidth;
+    else if (ply === 0) el.scrollLeft = 0;
+    else {
+      const active = el.children[ply - 1] as HTMLElement;
+      el.scrollLeft = active.offsetLeft - (el.clientWidth - active.offsetWidth) / 2;
+    }
+  }, [moves.length, ply]);
   return (
     <div ref={ref} className="moves">
       {!moves.length && <span>Starting position</span>}
       {moves.map((m, i) => (
-        <button key={i} disabled={!jump} onClick={() => jump?.(i + 1)}>
+        <button
+          key={i}
+          aria-current={ply === i + 1 ? 'step' : undefined}
+          className={ply !== undefined && i >= ply ? 'future' : ''}
+          disabled={!jump}
+          onClick={() => jump?.(i + 1)}
+        >
           {(m.color === 'w' || !i) && (
             <small>
               {m.before.split(' ')[5]}

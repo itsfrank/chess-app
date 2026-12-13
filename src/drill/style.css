@@ -612,3 +612,53 @@ article {
   overflow-wrap: anywhere;
   margin-top: 6px;
 }
+.correction {
+  border-color: #406659;
+}
+.correction .trigger {
+  margin-top: 12px;
+  font-weight: 600;
+}
+.correction p {
+  font-size: 15px;
+  line-height: 1.5;
+  margin: 6px 0 14px;
+}
+.correction .primary {
+  margin-top: 3px;
+}
+
+.notation {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.notation .moves {
+  flex: 1;
+  min-width: 0;
+}
+.notation > button {
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 4px 9px;
+}
+
+.notation .moves {
+  position: relative;
+}
+.notation .moves .future {
+  opacity: 0.5;
+  color: var(--muted);
+}
+.notation .moves [aria-current='step'] {
+  color: var(--mint);
+  background: #263d37;
+}
+.notation > button.icon {
+  padding: 4px;
+}
+@media (max-width: 780px) {
+  .notation {
+    gap: 2px;
+  }
+}

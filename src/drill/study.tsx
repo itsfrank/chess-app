@@ -6,7 +6,7 @@ import { Board } from '../components/Board';
 import { browserStockfish } from '../engine';
 import { board, legalMove, type Book, type Question } from './plan';
 import { log, type Entry } from './journal';
-import { Icon, Moves, Piece } from './ui';
+import { Icon, Moves, Piece, useHistoryKeys } from './ui';
 
 function score(v: Evaluation) {
   if (v.type === 'mate')
@@ -192,6 +192,7 @@ export function AnalysisView({
   book,
   session,
   original,
+  originalArrows,
   context,
   journal,
   changeMode,
@@ -199,6 +200,7 @@ export function AnalysisView({
   book: Book;
   session: string;
   original: string[];
+  originalArrows: Annotation[];
   context: {
     index: number;
     pending: boolean;
@@ -213,7 +215,7 @@ export function AnalysisView({
   const initial = {
     line: original,
     start: DEFAULT_POSITION,
-    arrows: [],
+    arrows: originalArrows,
     flipped: book.side === 'black',
   };
   const storage = 'branch:study:' + session;
@@ -288,6 +290,14 @@ export function AnalysisView({
   function jump(i: number) {
     update({ ...state, line: line.slice(0, i), arrows: [] }, line.slice(i).concat(future));
   }
+  function redo() {
+    if (future.length)
+      update({ ...state, line: [...line, future[0]], arrows: [] }, future.slice(1));
+  }
+  useHistoryKeys(!journal && !editing, dir => {
+    if (dir > 0) redo();
+    else if (line.length) jump(line.length - 1);
+  });
   function draft(s: string) {
     setText(s);
     localStorage.setItem('branch:draft:' + session, s);
@@ -391,14 +401,7 @@ export function AnalysisView({
           >
             <Icon name="back" />
           </button>
-          <button
-            className="icon"
-            title="Redo"
-            disabled={!future.length}
-            onClick={() =>
-              update({ ...state, line: [...line, future[0]], arrows: [] }, future.slice(1))
-            }
-          >
+          <button className="icon" title="Redo" disabled={!future.length} onClick={redo}>
             <Icon name="next" />
           </button>
         </div>
@@ -413,6 +416,12 @@ export function AnalysisView({
           evalBar={null}
           annotateMode={drawing}
           onToggleArrow={toggle}
+          onClearUserAnnotations={() => {
+            if (arrows.length) {
+              setState({ ...state, arrows: [] });
+              setSaved(false);
+            }
+          }}
           onMove={(from, to, promotion) => {
             const m = legalMove(game, from, to, promotion);
             if (!m) return false;

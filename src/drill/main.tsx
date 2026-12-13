@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Board } from '../components/Board';
-import { Icon, Moves, Piece } from './ui';
+import { Icon, Moves, Piece, useHistoryKeys } from './ui';
+import type { Annotation } from '../../shared/protocol';
 import { type Square } from 'chess.js';
 import {
   legalMove,
+  moveEffects,
   board,
   common,
   hints,
@@ -29,13 +31,16 @@ function fresh(targets: string[] | null = null, focus = '') {
     focus,
     index: 0,
     line: [] as string[],
+    ply: null as number | null,
     missed: [] as string[],
+    arrows: [] as Annotation[],
     attempts: 0,
     hint: 0,
     assisted: false,
     elapsed: 0,
     time: 0,
     tries: 0,
+    correction: null as { attempts: number; hint: number; elapsed: number } | null,
     feedback: '',
     updated: stamp(),
   };
@@ -99,6 +104,8 @@ function Drill({
     sessionStorage.getItem('branch:study:' + run.id) ? 'analysis' : 'drill',
   );
   const [paused, setPaused] = useState(false);
+  const [drawing, setDrawing] = useState(false);
+  const arrows = run.arrows ?? [];
   const [hidden, setHidden] = useState(document.hidden);
   const [pending, setPending] = useState(0);
   const [options, setOptions] = useState(false);
@@ -122,16 +129,29 @@ function Drill({
   const [since, setSince] = useState(stamp);
   const questions = useMemo(() => plan(book, run.targets), [book, run.targets]);
   const q = questions[run.index];
-  const game = useMemo(() => board(run.line), [run.line]);
+  const corrected = run.correction ? questions[run.index - 1] : undefined;
+  const latest = useMemo(() => board(run.line), [run.line]);
+  const ply = run.ply ?? run.line.length;
+  const browsing = ply < run.line.length;
+  const shown = useMemo(
+    () => (browsing ? run.line.slice(0, ply) : run.line),
+    [run.line, browsing, ply],
+  );
+  const game = useMemo(() => (browsing ? board(shown) : latest), [browsing, shown, latest]);
   const steps = useMemo(() => (q ? transition(run.line, q.line) : []), [run.line, q]);
   const step = steps[0];
-  const ready = !!q && !step;
-  const live = mode === 'drill' && !paused && !hidden;
+  const ready = !!q && !step && !corrected;
+  const live = mode === 'drill' && !paused && !hidden && !corrected && !browsing;
   const thinking = live && ready;
   const missed = run.missed.length;
   const clean = run.index - missed;
   const helped = run.assisted || run.hint > 0 || run.attempts > 0;
-  const path = { index: run.index, key: q?.key, fen: game.fen(), line: run.line };
+  const path = {
+    index: corrected ? run.index - 1 : run.index,
+    key: (corrected ?? q)?.key,
+    fen: game.fen(),
+    line: shown,
+  };
   const save = useCallback(
     (next: Run) => {
       const nextRun = { ...next, updated: stamp() };
@@ -142,6 +162,26 @@ function Drill({
   );
   function event(type: string, data: Record<string, unknown> = {}) {
     log(book, run.id, type, { ...path, speed, ...data });
+  }
+  function jump(to: number) {
+    if (paused || to < 0 || to > run.line.length || to === ply) return;
+    setDrawing(false);
+    event('history', { fromPly: ply, toPly: to, latestPly: run.line.length });
+    save({ ...tick(), ply: to === run.line.length ? null : to, arrows: [] });
+  }
+  useHistoryKeys(mode === 'drill' && !paused, dir => jump(ply + dir));
+  function draw(from: Square, to: Square) {
+    const id = from + to;
+    const next = arrows.some(a => a.id === id)
+      ? arrows.filter(a => a.id !== id)
+      : [...arrows, { id, from, to, color: '#2472d6' }];
+    event('draw', { arrows: next });
+    save({ ...run, arrows: next });
+  }
+  function clearDrawing() {
+    if (!arrows.length) return;
+    event('draw', { arrows: [] });
+    save({ ...run, arrows: [] });
   }
   function tick() {
     const at = stamp();
@@ -156,8 +196,8 @@ function Drill({
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
-    if (!q) return;
-    const info = { line: run.line, fen: game.fen(), index: run.index, key: q.key };
+    if (!q && !corrected) return;
+    const info = { ...path, reviewing: !!corrected };
     if (!checkpoint) {
       log(book, run.id, 'start', { ...info, total: questions.length, targets: run.targets, speed });
       localStorage.setItem(storage, JSON.stringify(run));
@@ -188,7 +228,12 @@ function Drill({
         fen: board(step.line).fen(),
         speed,
       });
-      save({ ...run, line: step.line, feedback: steps.length === 1 ? '' : run.feedback });
+      save({
+        ...run,
+        arrows: [],
+        line: step.line,
+        feedback: steps.length === 1 ? '' : run.feedback,
+      });
     }, delay);
     return () => clearTimeout(timer);
   }, [live, step, run, steps.length, speed, book, save]);
@@ -241,6 +286,7 @@ function Drill({
       analysisOpened: run.assisted,
     });
     next.tries++;
+    next.arrows = [];
     if (!correct) {
       save({ ...next, attempts: run.attempts + 1, hint, feedback: san + ' isn’t in this line.' });
       return false;
@@ -256,6 +302,8 @@ function Drill({
       hint: 0,
       elapsed: 0,
       assisted: false,
+      correction:
+        run.attempts > 0 ? { attempts: run.attempts, hint: run.hint, elapsed: next.elapsed } : null,
       feedback: san,
     };
     save(result);
@@ -270,6 +318,29 @@ function Drill({
       });
     return true;
   }
+  function advance() {
+    if (!corrected) return;
+    event('continue', { san: corrected.san });
+    setDrawing(false);
+    save({ ...run, arrows: [], correction: null });
+  }
+  useEffect(() => {
+    if (!corrected || browsing || mode !== 'drill') return;
+    function onKey(e: KeyboardEvent) {
+      if (
+        e.code !== 'Space' ||
+        e.altKey ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.target instanceof HTMLSelectElement
+      )
+        return;
+      e.preventDefault();
+      if (!e.repeat) advance();
+    }
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  });
   function restore() {
     if (!savedPass) return;
     event('end', { next: savedPass.id, completed: run.index, missed: run.missed });
@@ -283,6 +354,7 @@ function Drill({
     localStorage.removeItem(storage + ':main');
     setSince(stamp());
     setNow(stamp());
+    setDrawing(false);
     setPaused(false);
     setOptions(false);
   }
@@ -315,11 +387,12 @@ function Drill({
     });
     save(next);
     setSince(stamp());
+    setDrawing(false);
     setPaused(false);
     setOptions(false);
   }
   const elapsed = run.time + (thinking ? Math.max(0, now - since) : 0);
-  const undo = step?.action === 'undo';
+  const undo = !corrected && step?.action === 'undo';
   const hint = run.hint && q ? hints(q)[run.hint - 1] : null;
   return (
     <>
@@ -361,14 +434,15 @@ function Drill({
         <AnalysisView
           book={book}
           session={run.id}
-          original={run.line}
+          original={shown}
+          originalArrows={arrows}
           context={{
-            index: run.index,
+            index: path.index,
             pending: ready,
-            question: ready ? q : null,
-            attempts: run.attempts,
-            hint: run.hint,
-            elapsedMs: run.elapsed,
+            question: corrected ?? (ready ? q : null),
+            attempts: run.correction?.attempts ?? run.attempts,
+            hint: run.correction?.hint ?? run.hint,
+            elapsedMs: run.correction?.elapsed ?? run.elapsed,
           }}
           journal={mode === 'journal'}
           changeMode={changeMode}
@@ -383,25 +457,31 @@ function Drill({
               </span>
               <strong className={undo ? 'gold' : ''}>
                 <i />
-                {paused
-                  ? 'Paused'
-                  : !q
-                    ? 'Pass complete'
-                    : undo
-                      ? 'Rewinding'
-                      : step
-                        ? 'Next reply'
-                        : 'Your move'}
+                {browsing
+                  ? 'History'
+                  : corrected
+                    ? 'Correct'
+                    : paused
+                      ? 'Paused'
+                      : !q
+                        ? 'Pass complete'
+                        : undo
+                          ? 'Rewinding'
+                          : step
+                            ? 'Next reply'
+                            : 'Your move'}
               </strong>
-              <button
-                className="icon"
-                disabled={!q}
-                aria-label={paused ? 'Resume' : 'Pause'}
-                title={paused ? 'Resume' : 'Pause'}
-                onClick={pause}
-              >
-                <Icon name={paused ? 'play' : 'pause'} />
-              </button>
+              {!corrected && !browsing && (
+                <button
+                  className="icon"
+                  disabled={!q}
+                  aria-label={paused ? 'Resume' : 'Pause'}
+                  title={paused ? 'Resume' : 'Pause'}
+                  onClick={pause}
+                >
+                  <Icon name={paused ? 'play' : 'pause'} />
+                </button>
+              )}
             </div>
             <div className="surface">
               <Board
@@ -409,9 +489,13 @@ function Drill({
                 position={game}
                 flipped={book.side === 'black'}
                 interactive={thinking}
+                annotateMode={drawing}
+                onToggleArrow={browsing || !step || corrected ? draw : undefined}
+                onClearUserAnnotations={clearDrawing}
                 arrows={
-                  q && run.hint >= 5
+                  !browsing && q && run.hint >= 5
                     ? [
+                        ...arrows,
                         {
                           id: 'answer',
                           from: q.uci.slice(0, 2) as Square,
@@ -419,7 +503,7 @@ function Drill({
                           color: '#219c71',
                         },
                       ]
-                    : []
+                    : arrows
                 }
                 activeArrow={null}
                 candidates={[]}
@@ -431,7 +515,7 @@ function Drill({
                   return tryMove(m.san, m.lan);
                 }}
               />
-              {run.attempts > 0 && ready && <div className="miss-flash" key={run.tries} />}
+              {run.attempts > 0 && thinking && <div className="miss-flash" key={run.tries} />}
               {paused && (
                 <div className="cover">
                   <button className="primary" onClick={pause}>
@@ -441,7 +525,38 @@ function Drill({
                 </div>
               )}
             </div>
-            <Moves game={game} />
+            <div className="notation">
+              <Moves game={latest} ply={ply} jump={paused ? undefined : jump} />
+              <button
+                className="icon"
+                disabled={paused || !ply}
+                title="Previous move (←)"
+                aria-label="Previous move"
+                onClick={() => jump(ply - 1)}
+              >
+                <Icon name="back" />
+              </button>
+              <button
+                className="icon"
+                disabled={paused || !browsing}
+                title="Next move (→)"
+                aria-label="Next move"
+                onClick={() => jump(ply + 1)}
+              >
+                <Icon name="next" />
+              </button>
+              <button
+                className={drawing ? 'active' : 'subtle'}
+                aria-pressed={drawing}
+                disabled={paused || (!!step && !corrected && !browsing)}
+                onClick={() => setDrawing(!drawing)}
+                title="Right-drag to draw, or enable Arrows and tap two squares"
+              >
+                <Icon name="arrow" />
+                {drawing ? 'Drawing' : 'Arrows'}
+              </button>
+            </div>
+            {drawing && <small>Tap two squares to draw. Tap Drawing to return to moves.</small>}
           </section>
           <aside>
             <div className="eyebrow">Repertoire</div>
@@ -490,7 +605,37 @@ function Drill({
                 </div>
               </div>
             </div>
-            {q ? (
+            {browsing ? (
+              <div className="coach">
+                <b>Reviewing the line</b>
+                <p>Use ← and → to step through the moves. The drill clock is stopped.</p>
+                <button className="primary wide" onClick={() => jump(run.line.length)}>
+                  Back to latest move
+                </button>
+              </div>
+            ) : corrected ? (
+              <div className="coach correction" aria-live="polite">
+                <div className="row">
+                  <b>
+                    <Numbered line={corrected.line} san={corrected.san} />
+                  </b>
+                  <strong>{corrected.rules.length ? 'Your rule' : 'On the board'}</strong>
+                </div>
+                {corrected.rules.length ? (
+                  corrected.rules.map(rule => (
+                    <div key={rule.id}>
+                      <div className="trigger">{rule.trigger}</div>
+                      <p>{rule.reason}</p>
+                    </div>
+                  ))
+                ) : (
+                  <p>{moveEffects(corrected)}</p>
+                )}
+                <button className="primary wide" onClick={advance} title="Continue (Space)">
+                  Continue <Icon name="next" />
+                </button>
+              </div>
+            ) : q ? (
               <>
                 <div className={'coach ' + (hint ? 'miss' : '')} aria-live="polite">
                   <div className="row">

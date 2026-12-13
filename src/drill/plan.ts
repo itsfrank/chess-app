@@ -84,3 +84,73 @@ export function legalMove(game: Chess, from: Square, to: Square, promotion?: str
     .moves({ square: from, verbose: true })
     .find(m => m.to === to && m.promotion === promotion);
 }
+
+// For a move without a written rule, explain observable changes, not inferred intent.
+export function moveEffects(q: Question) {
+  const before = board(q.line);
+  const after = new Chess(before.fen());
+  const move = after.move(q.san);
+  if (move.isKingsideCastle() || move.isQueensideCastle())
+    return (
+      'Castling moves your king to ' +
+      move.to +
+      ' and brings the rook to ' +
+      (move.isKingsideCastle() ? 'f' : 'd') +
+      move.to[1] +
+      '.'
+    );
+  const subject = 'Your ' + pieces[move.promotion ?? move.piece] + ' on ' + move.to;
+  const effects: string[] = [];
+  if (move.captured)
+    effects.push(
+      'You capture the ' +
+        pieces[move.captured] +
+        ' on ' +
+        (move.isEnPassant() ? move.to[0] + move.from[1] : move.to) +
+        '.',
+    );
+  if (after.isCheckmate()) return 'This move delivers checkmate.';
+  if (after.inCheck()) effects.push('This move gives check.');
+  const targets = after
+    .board()
+    .flat()
+    .filter(
+      p =>
+        p &&
+        p.type !== 'k' &&
+        after.attackers(p.square, move.color).includes(move.to) &&
+        !before.attackers(p.square, move.color).includes(move.from),
+    );
+  for (const enemy of [true, false]) {
+    const names = targets.flatMap(p =>
+      p && (p.color !== move.color) === enemy ? [pieces[p.type] + ' on ' + p.square] : [],
+    );
+    if (names.length)
+      effects.push(
+        subject +
+          (enemy ? ' attacks ' : ' defends ') +
+          new Intl.ListFormat('en').format(names) +
+          '.',
+      );
+  }
+  if (!effects.length) {
+    const squares = (['d4', 'e4', 'd5', 'e5', 'c4', 'f4', 'c5', 'f5'] as Square[]).filter(
+      s =>
+        after.attackers(s, move.color).includes(move.to) &&
+        !before.attackers(s, move.color).includes(move.from),
+    );
+    if (squares.length)
+      effects.push(subject + ' now covers ' + new Intl.ListFormat('en').format(squares) + '.');
+    else
+      effects.push(
+        'Look at the lines through ' +
+          move.from +
+          ' now that your ' +
+          pieces[move.piece] +
+          ' has moved to ' +
+          move.to +
+          '.',
+      );
+  }
+  return effects.join(' ');
+}
