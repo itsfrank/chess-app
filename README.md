@@ -21,6 +21,10 @@ Open `http://127.0.0.1:5173`.
 - Browser requests authenticate automatically as the local `dev` session.
 - Local agents/CLI can send `Authorization: Bearer dev` (ignored in `NODE_ENV=production`) to exercise the exact API-key path locally, or `Authorization: Bearer dev-friend` to test multi-user isolation.
 
+## Local opening drills
+
+Run `npm run drill` with a sibling chess-coach checkout to practice your repertoire at <http://127.0.0.1:4321/>. See [Branch and coach review](docs/opening-drill.md).
+
 ## Verification
 
 ```bash
