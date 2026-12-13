@@ -30,6 +30,7 @@ function fresh(targets: string[] | null = null, focus = '') {
     targets,
     focus,
     index: 0,
+    boardEpoch: 0,
     line: [] as string[],
     ply: null as number | null,
     missed: [] as string[],
@@ -231,6 +232,8 @@ function Drill({
       save({
         ...run,
         arrows: [],
+        // Remount only on reset so pieces don't fly backwards across the whole board.
+        boardEpoch: step.action === 'reset' ? run.index : run.boardEpoch,
         line: step.line,
         feedback: steps.length === 1 ? '' : run.feedback,
       });
@@ -392,6 +395,7 @@ function Drill({
     setOptions(false);
   }
   const elapsed = run.time + (thinking ? Math.max(0, now - since) : 0);
+  const replay = !corrected && (step?.action === 'reset' || step?.action === 'replay');
   const undo = !corrected && step?.action === 'undo';
   const hint = run.hint && q ? hints(q)[run.hint - 1] : null;
   return (
@@ -455,7 +459,7 @@ function Drill({
                 <Piece code={book.side[0] + 'K'} />
                 Playing {book.side}
               </span>
-              <strong className={undo ? 'gold' : ''}>
+              <strong className={undo || replay ? 'gold' : ''}>
                 <i />
                 {browsing
                   ? 'History'
@@ -465,11 +469,13 @@ function Drill({
                       ? 'Paused'
                       : !q
                         ? 'Pass complete'
-                        : undo
-                          ? 'Rewinding'
-                          : step
-                            ? 'Next reply'
-                            : 'Your move'}
+                        : replay
+                          ? 'Replaying'
+                          : undo
+                            ? 'Rewinding'
+                            : step
+                              ? 'Next reply'
+                              : 'Your move'}
               </strong>
               {!corrected && !browsing && (
                 <button
@@ -485,6 +491,7 @@ function Drill({
             </div>
             <div className="surface">
               <Board
+                key={run.boardEpoch}
                 id="drill"
                 position={game}
                 flipped={book.side === 'black'}
@@ -642,6 +649,8 @@ function Drill({
                     <b>
                       {paused ? (
                         'On pause'
+                      ) : replay ? (
+                        'Replaying from the start'
                       ) : undo ? (
                         'Back to the fork'
                       ) : step ? (
@@ -662,15 +671,17 @@ function Drill({
                     {paused
                       ? 'Resume when you’re ready.'
                       : hint ||
-                        (undo
-                          ? 'Same line, different response.'
-                          : step
-                            ? 'Follow the move on the board.'
-                            : run.assisted
-                              ? 'Analysis used · this move will be reviewed.'
-                              : run.index === 0
-                                ? 'Play your book move. We’ll handle the replies and rewind at each fork.'
-                                : 'Play the next move in your repertoire.')}
+                        (replay
+                          ? 'Follow the line to the next branch.'
+                          : undo
+                            ? 'Same line, different response.'
+                            : step
+                              ? 'Follow the move on the board.'
+                              : run.assisted
+                                ? 'Analysis used · this move will be reviewed.'
+                                : run.index === 0
+                                  ? 'Play your book move. We’ll handle the replies and rewind at each fork.'
+                                  : 'Play the next move in your repertoire.')}
                   </p>
                   <div className="actions">
                     <button

@@ -39,6 +39,22 @@ describe('drill traversal', () => {
     expect(steps[1].line.join(' ')).toBe('e4 c5 Nf3 Nc6');
     expect(steps[2].line.at(-1)).toBe('Bb5');
   });
+  it('rewinds exactly three plies without resetting', () => {
+    const steps = transition('e4 c5 Nf3 Nc6 d4'.split(' '), ['e4', 'c5', 'f4']);
+    expect(steps.map(s => s.action)).toEqual(['undo', 'undo', 'undo', 'reply']);
+  });
+  it('resets after four plies and replays the shared line before the new reply', () => {
+    const from = 'e4 c5 Nf3 Nc6 d4 cxd4'.split(' ');
+    const to = ['e4', 'c5', 'f4'];
+    const steps = transition(from, to);
+    expect(steps).toEqual([
+      { action: 'reset', line: [] },
+      { action: 'replay', line: ['e4'] },
+      { action: 'replay', line: ['e4', 'c5'] },
+      { action: 'reply', line: to },
+    ]);
+    steps.forEach((s, i) => expect(transition(s.line, to)).toEqual(steps.slice(i + 1)));
+  });
   it('retests misses including the shared lead-in exactly once', () => {
     const route = plan(
       book,

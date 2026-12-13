@@ -15,7 +15,7 @@ export type Book = {
   source: string;
   questions: Question[];
 };
-export type Step = { line: string[]; action: 'undo' | 'reply' };
+export type Step = { line: string[]; action: 'undo' | 'reset' | 'replay' | 'reply' };
 export function board(line: string[], fen?: string) {
   const game = new Chess(fen);
   for (const san of line) game.move(san);
@@ -26,13 +26,18 @@ export function common(a: string[], b: string[]) {
   while (i < a.length && a[i] === b[i]) i++;
   return i;
 }
-// Each adjacent frame is exactly one ply, including castling and captures.
+// Count individual plies back to the fork. Recompute from any saved frame:
+// only the final move into the new question is a new opponent reply.
 export function transition(from: string[], to: string[]) {
   const fork = common(from, to),
     steps: Step[] = [];
-  for (let i = from.length - 1; i >= fork; i--)
-    steps.push({ line: from.slice(0, i), action: 'undo' });
-  for (let i = fork + 1; i <= to.length; i++) steps.push({ line: to.slice(0, i), action: 'reply' });
+  const reset = from.length - fork > 3;
+  if (reset) steps.push({ line: [], action: 'reset' });
+  else
+    for (let i = from.length - 1; i >= fork; i--)
+      steps.push({ line: from.slice(0, i), action: 'undo' });
+  for (let i = (reset ? 0 : fork) + 1; i <= to.length; i++)
+    steps.push({ line: to.slice(0, i), action: i === to.length ? 'reply' : 'replay' });
   return steps;
 }
 export function plan(book: Book, targets: string[] | null) {
