@@ -40,6 +40,7 @@ export function HistoryNavigation({
         <Icon name="first" />
       </button>
       <button
+        className="step"
         aria-label="Previous move"
         title="Previous move (Left arrow)"
         disabled={ply === 0}
@@ -54,6 +55,7 @@ export function HistoryNavigation({
         {ply} / {moves.length}
       </span>
       <button
+        className="step"
         aria-label="Next move"
         title="Next move (Right arrow)"
         disabled={live}

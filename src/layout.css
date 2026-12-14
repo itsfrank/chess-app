@@ -351,6 +351,29 @@ main.eval-collapsed .board-nav-group > .eval-toggle {
     flex-wrap: wrap;
     gap: 6px;
   }
+  /* Move navigation gets its own row with big targets, so it can be tapped without looking. */
+  .board-nav-group {
+    flex: 1 1 100%;
+  }
+  .board-nav-group .history-navigation {
+    flex: 1;
+  }
+  .board-nav-group .history-navigation button {
+    flex: 1;
+    justify-content: center;
+    min-height: 44px;
+    background: #ffffff07;
+  }
+  .board-nav-group .history-navigation .step {
+    flex: 2;
+  }
+  .board-nav-group .history-navigation svg {
+    width: 24px;
+    height: 24px;
+  }
+  main.eval-collapsed .board-nav-group > .eval-toggle {
+    height: 44px;
+  }
   .companion {
     height: 80dvh;
     min-height: 420px;

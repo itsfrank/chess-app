@@ -435,6 +435,7 @@ button:disabled {
 }
 .history-navigation button {
   padding: 4px 6px;
+  touch-action: manipulation;
 }
 .history-navigation span {
   margin: 0 5px;
